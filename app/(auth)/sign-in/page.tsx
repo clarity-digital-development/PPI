@@ -236,7 +236,7 @@ function SignInForm() {
 
         {mode === 'signin' && (
           <div className="mb-5 p-3 bg-pink-50 border border-pink-200 text-pink-900 text-sm rounded-lg">
-            <strong>We&apos;ve moved to a new site.</strong> Signing in for the first time since then?{' '}
+            <strong>We&apos;ve rebuilt our site.</strong> Signing in for the first time since then?{' '}
             <button type="button" onClick={startNewPassword} className="font-medium underline hover:text-pink-700">
               Choose a new password
             </button>

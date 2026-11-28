@@ -801,7 +801,7 @@ export async function sendPasswordCodeEmail(email: string, code: string, firstSi
   // admin@ / test@ have no mailbox: the code goes to the shop inbox, naming the login.
   const inbox = redirectedInbox(email)
   const intro = (firstSignIn
-    ? "We've moved Pink Posts to a new system. Your account and saved card came with it; you just need to choose a new password."
+    ? "We've rebuilt the Pink Posts site. Your account and saved card are still here; you just need to choose a new password."
     : 'Here is the code to choose a new password for your Pink Posts account.')
     + (inbox ? ` This code is for signing in as ${email}.` : '')
   const baseUrl = process.env.NEXT_PUBLIC_APP_URL || process.env.NEXTAUTH_URL || 'https://pinkposts.com'

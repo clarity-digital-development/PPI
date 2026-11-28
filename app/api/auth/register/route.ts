@@ -77,7 +77,7 @@ export async function POST(request: NextRequest) {
       if (!existingUser.password) {
         return NextResponse.json(
           {
-            error: 'You already have an account from before we moved to the new site. Choose a new password to sign in.',
+            error: 'You already have an account from before we rebuilt our site. Choose a new password to sign in.',
             code: 'needs_new_password',
           },
           { status: 409 }
