@@ -4,6 +4,7 @@ import { getCurrentUser } from '@/lib/auth-utils'
 import { validateScheduling } from '@/lib/scheduling'
 import { audit, AuditAction } from '@/lib/audit'
 import { computePostRentalView } from '@/lib/post-rental/admin-view'
+import { isSettableOrderStatus, orderStatusErrorResponse, setOrderStatus, type SettableOrderStatus } from '@/lib/orders/set-order-status'
 
 export async function GET(
   request: NextRequest,
@@ -134,6 +135,7 @@ export async function PUT(
     const body = await request.json()
 
     const updateData: Record<string, any> = {}
+    let newStatus: SettableOrderStatus | null = null
 
     if (body.status) {
       // Cancelling is never a bare status flip: a paid order cancelled here
@@ -147,10 +149,15 @@ export async function PUT(
           { status: 400 }
         )
       }
-      if (!['pending', 'confirmed', 'scheduled', 'in_progress', 'completed'].includes(body.status)) {
+      if (!isSettableOrderStatus(body.status)) {
         return NextResponse.json({ error: 'Invalid status' }, { status: 400 })
       }
-      updateData.status = body.status
+      // Applied through the same path as the orders list
+      // (lib/orders/set-order-status.ts), before the other fields so a refused
+      // change (cancelled order) changes nothing. Setting it here as a bare
+      // column meant an order completed from its own page never got an
+      // active install (Ryan, 2026-12-04).
+      newStatus = body.status
     }
 
     if (body.payment_status) {
@@ -230,25 +237,29 @@ export async function PUT(
       updateData.scheduledDate = new Date(body.scheduled_date)
     }
 
-    const order = await prisma.order.update({
-      where: { id },
-      data: updateData,
-      include: {
-        orderItems: true,
-        postType: true,
-        user: {
-          select: {
-            id: true,
-            fullName: true,
-            email: true,
-            phone: true,
-          },
+    // No charge on Completed here: this page collects with Charge Card.
+    if (newStatus) await setOrderStatus(id, newStatus, { chargeOnCompletion: false })
+
+    const include = {
+      orderItems: true,
+      postType: true,
+      user: {
+        select: {
+          id: true,
+          fullName: true,
+          email: true,
+          phone: true,
         },
       },
-    })
+    } as const
+    const order = Object.keys(updateData).length
+      ? await prisma.order.update({ where: { id }, data: updateData, include })
+      : await prisma.order.findUniqueOrThrow({ where: { id }, include })
 
     return NextResponse.json({ order })
   } catch (error) {
+    const known = orderStatusErrorResponse(error)
+    if (known) return NextResponse.json(known.body, { status: known.status })
     console.error('Error updating order:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }

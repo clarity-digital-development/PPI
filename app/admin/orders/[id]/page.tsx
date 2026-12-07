@@ -331,6 +331,9 @@ export default function AdminOrderDetailPage() {
 
       if (res.ok) {
         setOrder((prev) => prev ? { ...prev, status: newStatus } : null)
+        // Completed puts the post up (and its riders and lockboxes out of
+        // storage); reload so the page shows it.
+        if (newStatus === 'completed') await loadOrder().catch(() => {})
       } else {
         const data = await res.json().catch(() => ({}))
         alert(data?.error || 'Could not update the status.')
