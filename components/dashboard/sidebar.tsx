@@ -35,6 +35,7 @@ const mainNavItems = [
     label: 'My Inventory',
     href: '/dashboard/inventory',
     icon: Package,
+    tourId: 'inventory',
   },
   {
     label: 'Post Options',
@@ -58,6 +59,7 @@ const orderNavItems = [
     label: 'Place Order',
     href: '/dashboard/place-order',
     icon: Calendar,
+    tourId: 'orders',
   },
   {
     label: 'Order History',
@@ -68,6 +70,7 @@ const orderNavItems = [
     label: 'Service Requests',
     href: '/dashboard/service-requests',
     icon: Wrench,
+    tourId: 'service-requests',
   },
   {
     label: 'Billing',
@@ -137,6 +140,17 @@ const Sidebar = () => {
     }
   }, [])
 
+  // Allow the first-time dashboard tour to slide open/close the mobile drawer
+  // so sidebar items can be spotlighted on phones too.
+  useEffect(() => {
+    const onTourSidebar = (e: Event) => {
+      const open = (e as CustomEvent<{ open?: boolean }>).detail?.open
+      if (typeof open === 'boolean') setIsMobileOpen(open)
+    }
+    window.addEventListener('ppi-tour-sidebar', onTourSidebar)
+    return () => window.removeEventListener('ppi-tour-sidebar', onTourSidebar)
+  }, [])
+
   const isTeamAdmin = role === 'team_admin'
 
   // team_admins see "Team Inventory" instead of "My Inventory"; everyone else
@@ -159,16 +173,19 @@ const Sidebar = () => {
     href,
     icon: Icon,
     label,
+    tourId,
   }: {
     href: string
     icon: typeof LayoutDashboard
     label: string
+    tourId?: string
   }) => {
     const isActive = pathname === href
 
     return (
       <Link
         href={href}
+        data-tour={tourId}
         onClick={() => setIsMobileOpen(false)}
         className={cn(
           'flex items-center gap-3 px-4 py-2.5 rounded-lg text-sm font-medium transition-all',

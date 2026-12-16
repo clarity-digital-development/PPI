@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils'
 interface Props {
   fullName: string
   phone: string
+  onDismissed?: () => void
 }
 
 // Asks for a missing name or phone: some accounts came over from the October
@@ -16,7 +17,7 @@ interface Props {
 // sheet. The server layout only renders this when one is blank. "Not now"
 // (or Escape) hides it until the next full page load, so it never blocks an
 // order.
-export default function ContactInfoGate({ fullName: initialName, phone: initialPhone }: Props) {
+export default function ContactInfoGate({ fullName: initialName, phone: initialPhone, onDismissed }: Props) {
   const titleId = useId()
   const router = useRouter()
   const pathname = usePathname()
@@ -40,7 +41,10 @@ export default function ContactInfoGate({ fullName: initialName, phone: initialP
       )
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') {
-        if (!submitting) setVisible(false)
+        if (!submitting) {
+          setVisible(false)
+          onDismissed?.()
+        }
         return
       }
       if (e.key !== 'Tab') return
@@ -66,7 +70,7 @@ export default function ContactInfoGate({ fullName: initialName, phone: initialP
       document.removeEventListener('keydown', onKeyDown)
       document.removeEventListener('focusin', onFocusIn)
     }
-  }, [visible, submitting])
+  }, [visible, submitting, onDismissed])
 
   if (!visible) return null
 
@@ -101,6 +105,7 @@ export default function ContactInfoGate({ fullName: initialName, phone: initialP
         return
       }
       setVisible(false)
+      onDismissed?.()
       router.refresh()
     } catch {
       setError("We couldn't save that. Please try again.")
@@ -162,7 +167,10 @@ export default function ContactInfoGate({ fullName: initialName, phone: initialP
         <div className="px-6 py-5 border-t border-gray-100 flex flex-col-reverse sm:flex-row gap-3 sm:justify-end">
           <button
             type="button"
-            onClick={() => setVisible(false)}
+            onClick={() => {
+              setVisible(false)
+              onDismissed?.()
+            }}
             disabled={submitting}
             className="inline-flex items-center justify-center rounded-md px-5 py-3 font-medium text-gray-600 hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-2"
           >
