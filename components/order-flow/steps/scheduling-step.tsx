@@ -8,14 +8,55 @@ import { PRICING } from '../types'
 // One source of truth for closed days and the 4pm cutoff — this step used
 // to carry its own copy of these rules, which silently drifted from the
 // server's (Ryan 2026-08-31: Saturdays are now closed too).
-import { getEasternTime, getNextAvailableDate, toDateStr, canExpediteNow, closedDayReason } from '@/lib/scheduling'
+import {
+  getEasternTime,
+  getNextAvailableDate,
+  getEarliestInstallDate,
+  formatSchedulingDate,
+  toDateStr,
+  canExpediteNow,
+  closedDayReason,
+} from '@/lib/scheduling'
 
-export function SchedulingStep({ formData, updateFormData, mode, originalRequestedDate }: StepProps) {
+export function SchedulingStep({ formData, updateFormData, mode, originalRequestedDate, orderId }: StepProps) {
   const isEdit = mode === 'edit'
   const { hours, date: easternNowDate } = getEasternTime()
   const isAfter4pm = hours >= 16
   const todayClosed = closedDayReason(toDateStr(easternNowDate)) !== null
   const [dateError, setDateError] = useState<string | null>(null)
+  const [launchCenter, setLaunchCenter] = useState<{
+    availableFrom: string | null
+    centerName: string | null
+  }>({ availableFrom: null, centerName: null })
+
+  // Check whether the property's service area has a future launch date (e.g.
+  // Atlanta launching 2027-02-01). Uses the existing quote endpoint (30s cache)
+  // so client and server enforce the exact same date floor.
+  useEffect(() => {
+    const zip = formData.property_zip?.trim().slice(0, 5)
+    if (!zip || !/^\d{5}$/.test(zip)) {
+      setLaunchCenter({ availableFrom: null, centerName: null })
+      return
+    }
+    let cancelled = false
+    const qs = new URLSearchParams({ zip })
+    if (orderId) qs.set('orderId', orderId)
+    fetch(`/api/service-area/quote?${qs.toString()}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled) return
+        setLaunchCenter({
+          availableFrom: typeof data?.availableFrom === 'string' ? data.availableFrom : null,
+          centerName: typeof data?.centerName === 'string' ? data.centerName : null,
+        })
+      })
+      .catch(() => {
+        if (!cancelled) setLaunchCenter({ availableFrom: null, centerName: null })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [formData.property_zip, orderId])
 
   // EDITING MUST NEVER MOVE THE INSTALL DATE ON ITS OWN. An admin adding a
   // note to an order booked for today would walk through this step and find
@@ -28,7 +69,10 @@ export function SchedulingStep({ formData, updateFormData, mode, originalRequest
   const originalDate = originalRequestedDate
 
   const nextAvailable = getNextAvailableDate()
-  const minDateStr = toDateStr(nextAvailable)
+  const { minDateStr, isPreLaunch, launchDateStr } = getEarliestInstallDate(launchCenter.availableFrom)
+  const launchLabel = launchDateStr ? formatSchedulingDate(launchDateStr) : null
+  const areaLabel = launchCenter.centerName ? `${launchCenter.centerName} service` : 'Service in this area'
+
   // Floor for the picker. Drops back to the order's existing date when the
   // cutoff has already moved past it — otherwise the browser greys out the
   // very day the order is booked for. handleDateChange below still enforces
@@ -36,17 +80,32 @@ export function SchedulingStep({ formData, updateFormData, mode, originalRequest
   const pickerMinStr = originalDate && originalDate < minDateStr ? originalDate : minDateStr
   const keptPastDate = !!originalDate && originalDate < minDateStr && formData.requested_date === originalDate
 
-  // Same day only available before 4pm EST on an open day
-  const canExpedite = canExpediteNow()
+  // Same day only available before 4pm EST on an open day, and never before a
+  // pre-launch center opens.
+  const canExpedite = canExpediteNow() && !isPreLaunch
+
+  // If this property is in a pre-launch area (e.g. Atlanta before Feb 1),
+  // switch into Specific Date pre-booking starting on launch day so the order
+  // always carries a valid scheduledDate >= launchDateStr.
+  useEffect(() => {
+    if (!isPreLaunch || isEdit) return
+    if (
+      formData.schedule_type !== 'specific_date' ||
+      !formData.requested_date ||
+      formData.requested_date < minDateStr
+    ) {
+      updateFormData({ schedule_type: 'specific_date', requested_date: minDateStr })
+    }
+  }, [isPreLaunch, isEdit, formData.schedule_type, formData.requested_date, minDateStr, updateFormData])
 
   // If user had expedited selected but it's now after 4pm, reset. Skipped
   // while editing: flipping an already-placed same-day order to "next
   // available" behind the admin's back reschedules it silently.
   useEffect(() => {
-    if (!isEdit && formData.schedule_type === 'expedited' && !canExpedite) {
+    if (!isEdit && !isPreLaunch && formData.schedule_type === 'expedited' && !canExpedite) {
       updateFormData({ schedule_type: 'next_available', requested_date: undefined })
     }
-  }, [isEdit, formData.schedule_type, canExpedite, updateFormData])
+  }, [isEdit, isPreLaunch, formData.schedule_type, canExpedite, updateFormData])
 
   // Reject closed days with a visible message instead of silently bumping
   // the date (the old behavior moved Sunday picks to Monday without saying so).
@@ -62,7 +121,9 @@ export function SchedulingStep({ formData, updateFormData, mode, originalRequest
       }
       if (dateStr < minDateStr) {
         setDateError(
-          `The earliest date we can install is ${minDateStr}. Pick that or later, or leave the original date.`
+          isPreLaunch && launchLabel
+            ? `${areaLabel} launches ${launchLabel}. Please pick a date on or after ${launchLabel}.`
+            : `The earliest date we can install is ${minDateStr}. Pick that or later, or leave the original date.`
         )
         return
       }
@@ -78,41 +139,70 @@ export function SchedulingStep({ formData, updateFormData, mode, originalRequest
         <p className="text-gray-600">When do you need this installed?</p>
       </div>
 
+      {isPreLaunch && launchLabel && (
+        <div className="p-4 bg-pink-50 border border-pink-200 rounded-lg text-sm text-pink-900 flex gap-3">
+          <Calendar className="w-5 h-5 flex-shrink-0 text-pink-600 mt-0.5" />
+          <div>
+            <p className="font-semibold">{areaLabel} launches {launchLabel}</p>
+            <p className="mt-0.5 text-pink-800">
+              You can pre-book your installation now for any open weekday starting {launchLabel}.
+            </p>
+          </div>
+        </div>
+      )}
+
       <div className="space-y-3">
         {/* Next Available */}
         <button
           type="button"
-          onClick={() => updateFormData({
-            schedule_type: 'next_available',
-            requested_date: undefined
-          })}
+          onClick={() => {
+            if (!isPreLaunch) {
+              updateFormData({
+                schedule_type: 'next_available',
+                requested_date: undefined
+              })
+            }
+          }}
+          disabled={isPreLaunch}
           className={cn(
             'w-full flex items-start gap-4 p-4 rounded-xl border-2 transition-all text-left',
-            formData.schedule_type === 'next_available'
+            isPreLaunch
+              ? 'border-gray-200 bg-gray-50 opacity-60 cursor-not-allowed'
+              : formData.schedule_type === 'next_available'
               ? 'border-pink-500 bg-pink-50'
               : 'border-gray-200 hover:border-gray-300'
           )}
         >
           <div className={cn(
             'flex-shrink-0 w-10 h-10 rounded-lg flex items-center justify-center',
-            formData.schedule_type === 'next_available' ? 'bg-pink-500' : 'bg-gray-100'
+            isPreLaunch
+              ? 'bg-gray-100'
+              : formData.schedule_type === 'next_available' ? 'bg-pink-500' : 'bg-gray-100'
           )}>
             <Clock className={cn(
               'w-5 h-5',
-              formData.schedule_type === 'next_available' ? 'text-white' : 'text-gray-400'
+              isPreLaunch
+                ? 'text-gray-400'
+                : formData.schedule_type === 'next_available' ? 'text-white' : 'text-gray-400'
             )} />
           </div>
           <div className="flex-1">
-            <h3 className="font-semibold text-gray-900">Next available day</h3>
-            <p className="text-sm text-gray-600">
-              {isAfter4pm
+            <h3 className={cn('font-semibold', isPreLaunch ? 'text-gray-400' : 'text-gray-900')}>
+              Next available day
+            </h3>
+            <p className={cn('text-sm', isPreLaunch ? 'text-gray-400' : 'text-gray-600')}>
+              {isPreLaunch && launchLabel
+                ? `Available starting ${launchLabel} — choose Specific date below to pre-book.`
+                : isAfter4pm
                 ? `Since it's after 4pm EST, the earliest install date is ${nextAvailable.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}. (We're closed Saturdays and Sundays.)`
                 : `Orders placed before 4pm EST are installed the next business day (${nextAvailable.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}).`
               }
             </p>
-            <p className="text-sm text-green-600 font-medium mt-1">
-              No additional fee
-            </p>
+            {!isPreLaunch && (
+              <p className="text-sm text-green-600 font-medium mt-1">
+                No additional fee
+              </p>
+            )}
           </div>
         </button>
 
@@ -124,7 +214,10 @@ export function SchedulingStep({ formData, updateFormData, mode, originalRequest
           // overwrite the booked date with the next available one.
           onClick={() => updateFormData({
             schedule_type: 'specific_date',
-            requested_date: formData.requested_date || minDateStr
+            requested_date:
+              formData.requested_date && (!isPreLaunch || formData.requested_date >= minDateStr)
+                ? formData.requested_date
+                : minDateStr
           })}
           className={cn(
             'w-full flex items-start gap-4 p-4 rounded-xl border-2 transition-all text-left',
@@ -143,9 +236,13 @@ export function SchedulingStep({ formData, updateFormData, mode, originalRequest
             )} />
           </div>
           <div className="flex-1">
-            <h3 className="font-semibold text-gray-900">Specific date</h3>
+            <h3 className="font-semibold text-gray-900">
+              {isPreLaunch ? 'Pre-book a specific date' : 'Specific date'}
+            </h3>
             <p className="text-sm text-gray-600">
-              Schedule installation for a particular day
+              {isPreLaunch && launchLabel
+                ? `Schedule your installation for any open weekday starting ${launchLabel}`
+                : 'Schedule installation for a particular day'}
             </p>
             <p className="text-sm text-green-600 font-medium mt-1">
               No additional fee
@@ -221,9 +318,11 @@ export function SchedulingStep({ formData, updateFormData, mode, originalRequest
             <p className={cn("text-sm", canExpedite ? "text-gray-600" : "text-gray-400")}>
               {canExpedite
                 ? 'Rush installation today, subject to availability'
-                : todayClosed
-                  ? "Same day service isn't available on days we're closed"
-                  : 'Same day service is only available for orders placed before 4pm EST'
+                : isPreLaunch && launchLabel
+                  ? `Available starting ${launchLabel}`
+                  : todayClosed
+                    ? "Same day service isn't available on days we're closed"
+                    : 'Same day service is only available for orders placed before 4pm EST'
               }
             </p>
             {canExpedite && (

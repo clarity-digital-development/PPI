@@ -288,19 +288,6 @@ export async function POST(request: NextRequest) {
         )
       }
 
-      // Server-side schedule gate (same reason as /api/orders POST — wizard
-      // min= is client-side decoration, can't be trusted).
-      const scheduleCheck = validateScheduling({
-        requestedDate: o.requested_date,
-        isExpedited: o.is_expedited,
-      })
-      if (!scheduleCheck.ok) {
-        return NextResponse.json(
-          { error: `Order ${i + 1}: ${scheduleCheck.error}`, code: scheduleCheck.code },
-          { status: 400 }
-        )
-      }
-
       // Service-area gate. The payer is the wallet → exemption check is on
       // the payer (the actor, or the broker for a broker-billed agent).
       const effectiveUser = {
@@ -341,6 +328,22 @@ export async function POST(request: NextRequest) {
         })
         // Continue scanning so the response can list every failed order at once.
         continue
+      }
+
+      // Server-side schedule gate (same reason as /api/orders POST — runs after
+      // resolveServiceArea so pre-launch centers like Atlanta enforce their
+      // launch date on cart checkouts too).
+      const scheduleCheck = validateScheduling({
+        requestedDate: o.requested_date,
+        isExpedited: o.is_expedited,
+        availableFrom: sa.decidedBy?.availableFrom,
+        centerName: sa.decidedBy?.centerName,
+      })
+      if (!scheduleCheck.ok) {
+        return NextResponse.json(
+          { error: `Order ${i + 1}: ${scheduleCheck.error}`, code: scheduleCheck.code },
+          { status: 400 }
+        )
       }
       // surcharge → push a synthetic OrderItem so it flows through pricing + display.
       // Round 27 (per Tanner 2026-07-06): customer-facing description is just

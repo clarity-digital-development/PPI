@@ -13,7 +13,7 @@ const poppins = Poppins({
 export const metadata: Metadata = {
   title: 'Pink Posts Installations | Professional Yard Sign Service',
   description: "Central Kentucky's trusted yard sign installation service for real estate professionals. Same-day installation, professional presentation, GPS-tracked service.",
-  keywords: ['yard sign installation', 'real estate signs', 'Lexington KY', 'sign service', 'realtor signs'],
+  keywords: ['yard sign installation', 'real estate signs', 'Lexington KY', 'Atlanta GA', 'sign service', 'realtor signs'],
 }
 
 export default function RootLayout({

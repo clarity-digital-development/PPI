@@ -128,7 +128,7 @@ export default function ContactPage() {
                 Service Area
               </h2>
               <p className="text-gray-600 mb-6">
-                We proudly serve real estate professionals throughout Central Kentucky and Greater Cincinnati.
+                We proudly serve real estate professionals throughout Central Kentucky, Louisville, Greater Cincinnati, and Greater Atlanta (launching February 1, 2027).
               </p>
 
               {/* Kentucky */}
@@ -159,7 +159,7 @@ export default function ContactPage() {
               </div>
 
               {/* Ohio */}
-              <div>
+              <div className="mb-6">
                 <h3 className="font-semibold text-gray-900 mb-3 flex items-center gap-2">
                   <span className="w-2 h-2 bg-pink-500 rounded-full"></span>
                   Ohio (Greater Cincinnati)
@@ -176,6 +176,36 @@ export default function ContactPage() {
                       className="px-3 py-2 bg-gray-50 rounded-lg text-sm text-gray-700 text-center"
                     >
                       {county}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Georgia */}
+              <div>
+                <h3 className="font-semibold text-gray-900 mb-3 flex items-center gap-2">
+                  <span className="w-2 h-2 bg-pink-500 rounded-full"></span>
+                  Georgia (Greater Atlanta)
+                  <span className="text-xs font-medium text-pink-700 bg-pink-50 border border-pink-200 rounded-full px-2.5 py-0.5">
+                    Launching Feb 1, 2027 — Pre-booking open
+                  </span>
+                </h3>
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                  {[
+                    'Atlanta Metro (45-mi radius)',
+                    'Fulton County',
+                    'DeKalb County',
+                    'Cobb County',
+                    'Gwinnett County',
+                    'Forsyth County',
+                    'Cherokee County',
+                    'Clayton & Henry Counties',
+                  ].map((area) => (
+                    <div
+                      key={area}
+                      className="px-3 py-2 bg-gray-50 rounded-lg text-sm text-gray-700 text-center"
+                    >
+                      {area}
                     </div>
                   ))}
                 </div>

@@ -9,6 +9,7 @@ export const ORDER_AREAS = [
   { value: 'louisville', label: 'Louisville' },
   { value: 'lexington', label: 'Lexington' },
   { value: 'cincinnati', label: 'Cincinnati' },
+  { value: 'atlanta', label: 'Atlanta' },
 ] as const
 
 export type OrderArea = (typeof ORDER_AREAS)[number]['value']

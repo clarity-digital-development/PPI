@@ -254,27 +254,15 @@ export async function PATCH(
       }
     }
 
-    // Server-side schedule gate. Only apply when the edit actually CHANGES
-    // the schedule — otherwise an order placed yesterday couldn't be edited
-    // today just because its original date is now in the past.
+    // Track whether the schedule changed; validated below once we also know the
+    // effective service center (so a pre-launch area like Atlanta enforces its
+    // launch date on date edits and address-into-Atlanta edits too).
     const originalDateStr = existingOrder.scheduledDate
       ? existingOrder.scheduledDate.toISOString().slice(0, 10)
       : null
     const newDateStr = editData.requested_date ?? null
     const dateChanged = newDateStr !== originalDateStr
     const expeditedChanged = (editData.is_expedited ?? false) !== existingOrder.isExpedited
-    if (dateChanged || expeditedChanged) {
-      const scheduleCheck = validateScheduling({
-        requestedDate: newDateStr,
-        isExpedited: editData.is_expedited ?? existingOrder.isExpedited,
-      })
-      if (!scheduleCheck.ok) {
-        return NextResponse.json(
-          { error: scheduleCheck.error, code: scheduleCheck.code },
-          { status: 400 }
-        )
-      }
-    }
 
     // ---- Resolve the post ----
     // post_type is always sent in full-edit mode: a post name, 'open_house', or
@@ -385,6 +373,8 @@ export async function PATCH(
 
     let resolvedSurchargeCents: number | null = null
     let resolvedCenterId: string | null | undefined = undefined
+    let resolvedCenterAvailableFrom: string | null | undefined = undefined
+    let resolvedCenterName: string | null | undefined = undefined
     let resolvedDriveMinutes: number | null | undefined = undefined
     let resolvedDriveMiles: number | null | undefined = undefined
     let resolvedSecondChargeCents: number | null | undefined = undefined
@@ -455,9 +445,78 @@ export async function PATCH(
         resolvedSecondChargeStatus = secondHalf > 0 ? 'pending' : null
       }
       resolvedCenterId = sa.decidedBy?.centerId ?? null
+      resolvedCenterAvailableFrom = sa.decidedBy?.availableFrom ?? null
+      resolvedCenterName = sa.decidedBy?.centerName ?? null
       resolvedDriveMinutes = sa.decidedBy?.driveTimeMinutes ?? null
       resolvedDriveMiles = sa.decidedBy?.driveMiles ?? null
       resolvedDriveTimeSource = sa.decidedBy?.driveTimeSource ?? null
+    }
+
+    // Server-side schedule gate. Runs when the schedule changed OR when the
+    // address moved (so nobody can place a Lexington order for tomorrow and
+    // edit the address to Atlanta before launch). Only enforces cutoff/closed
+    // day when date/expedited actually changed so editing notes on an order
+    // placed yesterday still works.
+    if (dateChanged || expeditedChanged || propertyLocationChanged) {
+      let effectiveAvailableFrom = resolvedCenterAvailableFrom ?? null
+      let effectiveCenterName = resolvedCenterName ?? null
+
+      if (propertyLocationChanged && skipReresolveForExemptPromoted) {
+        // Still check pre-launch launch date for exempt/locked-fee accounts.
+        const launchCheckSa = await resolveServiceArea({
+          zip: zipInput ?? existingOrder.propertyZip,
+          user: { id: payerIdOf(existingOrder), role: payerForOOA?.role ?? 'customer', isServiceAreaExempt: true },
+        })
+        effectiveAvailableFrom = launchCheckSa.decidedBy?.availableFrom ?? null
+        effectiveCenterName = launchCheckSa.decidedBy?.centerName ?? null
+      } else if (!propertyLocationChanged) {
+        if (existingOrder.serviceAreaCenterId) {
+          const center = await prisma.serviceCenter.findUnique({
+            where: { id: existingOrder.serviceAreaCenterId },
+            select: { name: true, availableFrom: true },
+          })
+          effectiveAvailableFrom = center?.availableFrom ?? null
+          effectiveCenterName = center?.name ?? null
+        } else {
+          // Exempt orders may have serviceAreaCenterId = null; check by ZIP.
+          const launchCheckSa = await resolveServiceArea({
+            zip: existingOrder.propertyZip,
+            user: { id: payerIdOf(existingOrder), role: payerForOOA?.role ?? 'customer', isServiceAreaExempt: true },
+          })
+          effectiveAvailableFrom = launchCheckSa.decidedBy?.availableFrom ?? null
+          effectiveCenterName = launchCheckSa.decidedBy?.centerName ?? null
+        }
+      }
+
+      if (dateChanged || expeditedChanged) {
+        const scheduleCheck = validateScheduling({
+          requestedDate: newDateStr,
+          isExpedited: editData.is_expedited ?? existingOrder.isExpedited,
+          availableFrom: effectiveAvailableFrom,
+          centerName: effectiveCenterName,
+        })
+        if (!scheduleCheck.ok) {
+          return NextResponse.json(
+            { error: scheduleCheck.error, code: scheduleCheck.code },
+            { status: 400 }
+          )
+        }
+      } else if (propertyLocationChanged && effectiveAvailableFrom) {
+        // Address moved into a pre-launch area without changing the date: make
+        // sure the kept schedule isn't before launch.
+        const scheduleCheck = validateScheduling({
+          requestedDate: newDateStr,
+          isExpedited: editData.is_expedited ?? existingOrder.isExpedited,
+          availableFrom: effectiveAvailableFrom,
+          centerName: effectiveCenterName,
+        })
+        if (!scheduleCheck.ok && scheduleCheck.code === 'before_launch') {
+          return NextResponse.json(
+            { error: scheduleCheck.error, code: scheduleCheck.code },
+            { status: 400 }
+          )
+        }
+      }
     }
 
     // ---- Preserve admin-added items the customer's form couldn't render ----

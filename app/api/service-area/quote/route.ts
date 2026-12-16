@@ -149,6 +149,7 @@ export async function GET(request: NextRequest) {
       driveMiles?: number
       overMiles?: number
       explanation?: string
+      availableFrom?: string
       contactPhone?: string
       reason?: string
     } = {
@@ -161,6 +162,7 @@ export async function GET(request: NextRequest) {
       if (sa.decidedBy.driveMiles != null) body.driveMiles = sa.decidedBy.driveMiles
       if (sa.decidedBy.overMiles != null) body.overMiles = sa.decidedBy.overMiles
       if (sa.decidedBy.explanation) body.explanation = sa.decidedBy.explanation
+      if (sa.decidedBy.availableFrom) body.availableFrom = sa.decidedBy.availableFrom
     }
     if (sa.contactPhone) body.contactPhone = sa.contactPhone
     if (sa.reason) body.reason = sa.reason

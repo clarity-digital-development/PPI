@@ -4,7 +4,8 @@ import { getCurrentUser } from '@/lib/auth-utils'
 import { resolveActiveBillToBroker } from '@/lib/orders/effective-payer'
 import { createNotification } from '@/lib/notifications'
 import { sendAdminServiceRequestNotification, sendServiceRequestConfirmationEmail } from '@/lib/email'
-import { closedDayReason } from '@/lib/scheduling'
+import { closedDayReason, firstOpenDateOnOrAfter, formatSchedulingDate } from '@/lib/scheduling'
+import { resolveServiceArea } from '@/lib/service-area'
 import { INSTALLABLE_ITEM_TYPES } from '@/lib/dispatch/types'
 import { sameProperty } from '@/lib/installations/address-match'
 
@@ -68,6 +69,26 @@ export async function POST(request: NextRequest) {
       address.city = address.city.trim()
       address.state = address.state.trim()
       address.zip = address.zip.trim()
+
+      // Pre-launch service area gate (e.g. Atlanta launching 2027-02-01):
+      // don't allow unlisted trips in a pre-launch area before launch day.
+      const sa = await resolveServiceArea({
+        zip: address.zip,
+        user: { id: user.id, role: user.role, isServiceAreaExempt: true },
+      })
+      if (sa.decidedBy?.availableFrom) {
+        const launchOpen = firstOpenDateOnOrAfter(sa.decidedBy.availableFrom)
+        if (requested_date.trim() < launchOpen) {
+          const areaLabel = sa.decidedBy.centerName
+            ? `${sa.decidedBy.centerName} service`
+            : 'Service in this area'
+          const label = formatSchedulingDate(launchOpen)
+          return NextResponse.json(
+            { error: `${areaLabel} launches ${label}. Please pick a date on or after ${label}.` },
+            { status: 400 }
+          )
+        }
+      }
     }
 
     // A removal for a sign that IS on the customer's list has to go through

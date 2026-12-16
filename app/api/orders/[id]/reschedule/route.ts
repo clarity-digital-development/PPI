@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getCurrentUser } from '@/lib/auth-utils'
 import { validateScheduling } from '@/lib/scheduling'
+import { resolveServiceArea } from '@/lib/service-area'
 import { audit, AuditAction } from '@/lib/audit'
 
 /**
@@ -31,7 +32,15 @@ export async function PATCH(
         : user.role === 'team_admin'
           ? { id, OR: [{ userId: user.id }, { placedByUserId: user.id }] }
           : { id, userId: user.id },
-    select: { id: true, orderNumber: true, status: true, scheduledDate: true, invoiceId: true },
+    select: {
+      id: true,
+      orderNumber: true,
+      status: true,
+      scheduledDate: true,
+      invoiceId: true,
+      propertyZip: true,
+      serviceAreaCenterId: true,
+    },
   })
   if (!existingOrder) return NextResponse.json({ error: 'Order not found' }, { status: 404 })
 
@@ -55,7 +64,29 @@ export async function PATCH(
   // Only admins get the override escape hatch — mirrors PUT /api/admin/orders/[id].
   const canOverride = user.role === 'admin' && !!body.override_schedule
   if (!canOverride) {
-    const scheduleCheck = validateScheduling({ requestedDate: dateStr, isExpedited: false })
+    let availableFrom: string | null = null
+    let centerName: string | null = null
+    if (existingOrder.serviceAreaCenterId) {
+      const center = await prisma.serviceCenter.findUnique({
+        where: { id: existingOrder.serviceAreaCenterId },
+        select: { name: true, availableFrom: true },
+      })
+      availableFrom = center?.availableFrom ?? null
+      centerName = center?.name ?? null
+    } else if (existingOrder.propertyZip) {
+      const sa = await resolveServiceArea({
+        zip: existingOrder.propertyZip,
+        user: { id: user.id, role: user.role, isServiceAreaExempt: true },
+      })
+      availableFrom = sa.decidedBy?.availableFrom ?? null
+      centerName = sa.decidedBy?.centerName ?? null
+    }
+    const scheduleCheck = validateScheduling({
+      requestedDate: dateStr,
+      isExpedited: false,
+      availableFrom,
+      centerName,
+    })
     if (!scheduleCheck.ok) {
       return NextResponse.json({ error: scheduleCheck.error, code: scheduleCheck.code }, { status: 400 })
     }

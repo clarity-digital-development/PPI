@@ -186,23 +186,10 @@ export async function POST(request: NextRequest) {
     }
     orderData.items = pickupPolicy.items
 
-    // Server-side schedule gate. The wizard's date picker min= is purely
-    // client-side; without this, a stale tab or dev-tools edit can submit
-    // a past-cutoff date and get a same-day install booked at 10pm.
-    const scheduleCheck = validateScheduling({
-      requestedDate: orderData.requested_date,
-      isExpedited: orderData.is_expedited,
-    })
-    if (!scheduleCheck.ok) {
-      return NextResponse.json(
-        { error: scheduleCheck.error, code: scheduleCheck.code },
-        { status: 400 }
-      )
-    }
-
     // Service-area gate. The payer gets the exemption per Ryan — they're
     // the wallet (the actor, or the broker for a broker-billed agent).
-    // team_admin and isServiceAreaExempt customers always pass.
+    // team_admin and isServiceAreaExempt customers always pass (while still
+    // honoring any pre-launch `availableFrom` date on the winning center).
     const effectiveUser = {
       id: payer.id,
       role: payer.role,
@@ -241,6 +228,23 @@ export async function POST(request: NextRequest) {
           code: 'service_area_unavailable',
           contactPhone: sa.contactPhone,
         },
+        { status: 400 }
+      )
+    }
+
+    // Server-side schedule gate. Runs after resolveServiceArea so a pre-launch
+    // service center (e.g. Atlanta launching 2027-02-01) enforces pre-booking
+    // dates on or after its launch date as well as closed days and the 4pm ET
+    // cutoff.
+    const scheduleCheck = validateScheduling({
+      requestedDate: orderData.requested_date,
+      isExpedited: orderData.is_expedited,
+      availableFrom: sa.decidedBy?.availableFrom,
+      centerName: sa.decidedBy?.centerName,
+    })
+    if (!scheduleCheck.ok) {
+      return NextResponse.json(
+        { error: scheduleCheck.error, code: scheduleCheck.code },
         { status: 400 }
       )
     }

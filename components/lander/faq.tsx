@@ -8,7 +8,7 @@ export const QUESTIONS = [
   },
   {
     q: 'What areas do you serve?',
-    a: 'We currently serve the greater Lexington, Central Kentucky, Louisville, Cincinnati, and surrounding areas!',
+    a: 'We currently serve the greater Lexington, Central Kentucky, Louisville, Cincinnati, Dayton, and Greater Atlanta (launching February 1, 2027 — pre-booking open now) areas!',
   },
   {
     q: 'What happens if my post is damaged?',

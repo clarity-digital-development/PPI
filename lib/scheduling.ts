@@ -82,6 +82,55 @@ export function isClosedDay(dateStr: string): boolean {
 }
 
 /**
+ * First open business day on or after a YYYY-MM-DD date string.
+ * Used when a ServiceCenter has a future `availableFrom` launch date so a
+ * weekend/holiday launch date automatically lands on the next open weekday.
+ */
+export function firstOpenDateOnOrAfter(dateStr: string): string {
+  const [year, month, day] = dateStr.split('-').map(Number)
+  const d = new Date(year, month - 1, day)
+  while (isClosedDay(toDateStr(d))) {
+    d.setDate(d.getDate() + 1)
+  }
+  return toDateStr(d)
+}
+
+/**
+ * Format a YYYY-MM-DD date string for customer-facing copy without UTC-shift
+ * drift (e.g. "2027-02-01" -> "Monday, Feb 1, 2027").
+ */
+export function formatSchedulingDate(dateStr: string): string {
+  const [year, month, day] = dateStr.split('-').map(Number)
+  return new Date(year, month - 1, day).toLocaleDateString('en-US', {
+    weekday: 'long',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  })
+}
+
+/**
+ * Earliest bookable install date, taking an optional service-center launch
+ * date (`availableFrom`, YYYY-MM-DD) into account. When `availableFrom` is in
+ * the future relative to `getNextAvailableDate()`, `isPreLaunch` is true so
+ * the scheduling UI can switch into pre-booking mode for dates >= `minDateStr`.
+ */
+export function getEarliestInstallDate(availableFrom?: string | null): {
+  minDateStr: string
+  isPreLaunch: boolean
+  launchDateStr: string | null
+} {
+  const nextAvailStr = toDateStr(getNextAvailableDate())
+  if (availableFrom && /^\d{4}-\d{2}-\d{2}$/.test(availableFrom)) {
+    const launchOpen = firstOpenDateOnOrAfter(availableFrom)
+    if (launchOpen > nextAvailStr) {
+      return { minDateStr: launchOpen, isPreLaunch: true, launchDateStr: launchOpen }
+    }
+  }
+  return { minDateStr: nextAvailStr, isPreLaunch: false, launchDateStr: null }
+}
+
+/**
  * Returns the Unix-millis instant for Eastern-time midnight at the start of
  * the calendar day that `at` falls on (in Eastern time). Used by the cancel
  * route's 24h cutoff so customers don't lose hours of their window to
@@ -139,7 +188,7 @@ export interface SchedulingValidationErr {
   /** Customer-facing message. */
   error: string
   /** Stable code for branching in the client. */
-  code: 'invalid_date_format' | 'closed_day' | 'before_cutoff' | 'expedite_unavailable'
+  code: 'invalid_date_format' | 'closed_day' | 'before_cutoff' | 'expedite_unavailable' | 'before_launch'
 }
 
 /**
@@ -150,17 +199,38 @@ export interface SchedulingValidationErr {
  * any date. EVERY write endpoint that accepts a schedule must call this.
  *
  * Rules (mirror the business rules used by the wizard):
- *   - Expedited (same-day) is only allowed BEFORE 4pm Eastern on an open day.
- *   - A specific requested_date must be ≥ getNextAvailableDate() and not a
- *     closed day (Saturday, Sunday, or a CLOSED_DATES entry).
- *   - "Next available" with no requested_date is always OK — server computes
- *     the date downstream.
+ *   - Expedited (same-day) is only allowed BEFORE 4pm Eastern on an open day,
+ *     and never before a service center's `availableFrom` launch date.
+ *   - A specific requested_date must be ≥ max(getNextAvailableDate(),
+ *     availableFrom) and not a closed day (Saturday, Sunday, or CLOSED_DATES).
+ *   - "Next available" with no requested_date is OK once the center is live,
+ *     but rejected while `availableFrom` is still in the future so pre-launch
+ *     orders always carry an explicit scheduledDate on or after launch.
  */
 export function validateScheduling(args: {
   requestedDate?: string | null
   isExpedited?: boolean
+  availableFrom?: string | null
+  centerName?: string | null
 }): SchedulingValidationOk | SchedulingValidationErr {
   const isExpedited = !!args.isExpedited
+  const easternToday = toDateStr(getEasternTime().date)
+  const nextAvailStr = toDateStr(getNextAvailableDate())
+  const launchOpen =
+    args.availableFrom && /^\d{4}-\d{2}-\d{2}$/.test(args.availableFrom)
+      ? firstOpenDateOnOrAfter(args.availableFrom)
+      : null
+  const areaLabel = args.centerName ? `${args.centerName} service` : 'Service in this area'
+
+  // Pre-launch service area: same-day expedited is never available before launch.
+  if (isExpedited && launchOpen && launchOpen > easternToday) {
+    const label = formatSchedulingDate(launchOpen)
+    return {
+      ok: false,
+      code: 'before_launch',
+      error: `${areaLabel} launches ${label}. Same-day service isn't available before then — please pre-book a date on or after ${label}.`,
+    }
+  }
 
   // Expedited adds an ADDITIONAL same-day-cutoff constraint; it is NOT a
   // bypass of the date check. If isExpedited is true and a requestedDate
@@ -168,7 +238,7 @@ export function validateScheduling(args: {
   // expedited:true with a past requestedDate used to silently slip
   // through and persist a past Order.scheduledDate.)
   if (isExpedited && !canExpediteNow()) {
-    const todayClosed = closedDayReason(toDateStr(getEasternTime().date)) !== null
+    const todayClosed = closedDayReason(easternToday) !== null
     return {
       ok: false,
       code: 'expedite_unavailable',
@@ -179,6 +249,16 @@ export function validateScheduling(args: {
   }
 
   if (!args.requestedDate) {
+    // Pre-launch service area: require an explicit date on or after launch so
+    // the order doesn't land in the "Next Available" queue with scheduledDate=null.
+    if (!isExpedited && launchOpen && launchOpen > nextAvailStr) {
+      const label = formatSchedulingDate(launchOpen)
+      return {
+        ok: false,
+        code: 'before_launch',
+        error: `${areaLabel} launches ${label}. Please pick a specific install date on or after ${label}.`,
+      }
+    }
     // No specific date — either expedited (which we just validated) or
     // next-available (server computes downstream). Nothing more to check.
     return { ok: true }
@@ -197,12 +277,21 @@ export function validateScheduling(args: {
     }
   }
 
+  // Pre-launch floor takes precedence with a clear launch-date message.
+  if (launchOpen && args.requestedDate < launchOpen) {
+    const label = formatSchedulingDate(launchOpen)
+    return {
+      ok: false,
+      code: 'before_launch',
+      error: `${areaLabel} launches ${label}. Please pick an install date on or after ${label}.`,
+    }
+  }
+
   // For expedited, "today" is the only valid date — the wizard sets
   // requested_date to today's Eastern date alongside isExpedited:true.
   // For non-expedited, the earliest valid date is getNextAvailableDate()
   // (tomorrow, or day-after-tomorrow if past 4pm ET).
-  const easternToday = toDateStr(getEasternTime().date)
-  const minDate = isExpedited ? easternToday : toDateStr(getNextAvailableDate())
+  const minDate = isExpedited ? easternToday : nextAvailStr
   if (args.requestedDate < minDate) {
     return {
       ok: false,

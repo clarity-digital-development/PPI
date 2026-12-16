@@ -106,6 +106,9 @@ export interface DecidedBy {
    *  "41 road miles from Lexington (21 over the free 20)". Never contains a
    *  dollar amount — the caller renders the money separately. */
   explanation?: string
+  /** Optional launch date (YYYY-MM-DD Eastern) for pre-launch centers (e.g.
+   *  Atlanta launching 2027-02-01). Null/undefined when the center is live. */
+  availableFrom?: string | null
 }
 
 export interface ResolveResult {
@@ -128,6 +131,7 @@ interface ServiceCenterRow {
   surchargeMinutes: number
   surchargeCents: number
   contactPhone: string
+  availableFrom?: string | null
   isActive: boolean
   // Mile-based pricing (Ryan 2026-09-08). freeRadiusMiles null => this centre
   // has not been migrated yet and still prices off the minute bands above.
@@ -406,6 +410,36 @@ export async function resolveServiceArea(input: ResolveInput): Promise<ResolveRe
   // the intended mechanism, so Semonin keeps its exemption and the other
   // brokers start paying. (Tanner, 2026-09-19.)
   if (input.user && input.user.isServiceAreaExempt) {
+    // Exempt accounts never pay a surcharge, but still cannot book an install
+    // in a pre-launch service area (e.g. Atlanta before 2027-02-01) before we
+    // have crews there. Cheap haversine check only when a valid ZIP is present.
+    const zip = normalizeZip(input.zip)
+    const zipLL = zip ? getZipCentroid(zip) : null
+    if (zipLL) {
+      const centers = (await prisma.serviceCenter.findMany({
+        where: { isActive: true },
+      })) as unknown as ServiceCenterRow[]
+      if (centers.some((c) => !!c.availableFrom)) {
+        let closest: { center: ServiceCenterRow; miles: number } | null = null
+        for (const c of centers) {
+          const miles = haversineMiles(zipLL, { lat: toNum(c.lat), lng: toNum(c.lng) })
+          if (!closest || miles < closest.miles) closest = { center: c, miles }
+        }
+        if (closest?.center.availableFrom) {
+          return {
+            tier: 'exempt',
+            surchargeCents: 0,
+            decidedBy: {
+              centerId: closest.center.id,
+              centerName: closest.center.name,
+              driveTimeMinutes: Math.round(estDriveMinutes(closest.miles)),
+              driveTimeSource: 'haversine_estimate',
+              availableFrom: closest.center.availableFrom,
+            },
+          }
+        }
+      }
+    }
     return { tier: 'exempt', surchargeCents: 0 }
   }
 
@@ -507,6 +541,7 @@ export async function resolveServiceArea(input: ResolveInput): Promise<ResolveRe
     driveMiles: winner.miles,
     overMiles: winner.overMiles,
     explanation: winner.explanation,
+    availableFrom: winner.center.availableFrom ?? null,
   }
 
   if (winner.tier === 'surcharge') {

@@ -23,6 +23,7 @@ interface ServiceCenter {
   perMileCents: number
   baseFeeCents: number
   contactPhone: string
+  availableFrom: string | null
   isActive: boolean
   createdAt: string
   updatedAt: string
@@ -43,6 +44,7 @@ interface FormState {
   // Road-mile pricing. Blank = leave this centre on the legacy minute bands.
   freeRadiusMiles: string
   contactPhone: string
+  availableFrom: string
   isActive: boolean
 }
 
@@ -59,6 +61,7 @@ const EMPTY_FORM: FormState = {
   surchargeDollars: '50',
   freeRadiusMiles: '',
   contactPhone: '859-395-8188',
+  availableFrom: '',
   isActive: true,
 }
 
@@ -91,6 +94,7 @@ function centerToForm(c: ServiceCenter): FormState {
     surchargeDollars: (c.surchargeCents / 100).toFixed(2),
     freeRadiusMiles: c.freeRadiusMiles == null ? '' : String(c.freeRadiusMiles),
     contactPhone: c.contactPhone,
+    availableFrom: c.availableFrom ?? '',
     isActive: c.isActive,
   }
 }
@@ -182,6 +186,7 @@ export default function ServiceAreasPage() {
       surchargeCents: Math.round(surchargeDollars * 100),
       freeRadiusMiles,
       contactPhone: form.contactPhone.trim(),
+      availableFrom: form.availableFrom.trim() || null,
       isActive: form.isActive,
     }
 
@@ -319,11 +324,18 @@ export default function ServiceAreasPage() {
                       </td>
                       <td className="px-4 py-3 text-sm text-gray-700">{c.contactPhone}</td>
                       <td className="px-4 py-3">
-                        {c.isActive ? (
-                          <Badge variant="success">Active</Badge>
-                        ) : (
-                          <Badge variant="neutral">Inactive</Badge>
-                        )}
+                        <div className="flex flex-col items-start gap-1">
+                          {c.isActive ? (
+                            <Badge variant="success">Active</Badge>
+                          ) : (
+                            <Badge variant="neutral">Inactive</Badge>
+                          )}
+                          {c.availableFrom && (
+                            <span className="text-xs font-medium text-pink-700 bg-pink-50 border border-pink-200 rounded-full px-2 py-0.5">
+                              Launches {c.availableFrom}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center justify-end gap-2">
@@ -476,6 +488,14 @@ export default function ServiceAreasPage() {
             onChange={(e) => setForm({ ...form, contactPhone: e.target.value })}
             placeholder="859-395-8188"
             helperText="Shown to customers when their ZIP is outside every active center"
+          />
+
+          <Input
+            label="Launch date (optional)"
+            type="date"
+            value={form.availableFrom}
+            onChange={(e) => setForm({ ...form, availableFrom: e.target.value })}
+            helperText="Leave blank if live now. Before this date, orders in this area can only pre-book installs starting on or after this date."
           />
 
           <label className="flex items-center gap-2 cursor-pointer">

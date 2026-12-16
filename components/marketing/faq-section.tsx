@@ -14,7 +14,7 @@ const faqs = [
     id: 'service-areas',
     question: 'What areas do you serve?',
     answer:
-      'We currently serve the greater Lexington, Central Kentucky, Louisville, Cincinnati, and surrounding areas!',
+      'We currently serve the greater Lexington, Central Kentucky, Louisville, Cincinnati, Dayton, and Greater Atlanta (launching February 1, 2027 — pre-booking open now) areas!',
   },
   {
     id: 'damaged-posts',

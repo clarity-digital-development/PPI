@@ -24,6 +24,7 @@ const centerCreateSchema = z.object({
   perMileCents: z.number().int().min(0).max(100_000).optional(),
   baseFeeCents: z.number().int().min(0).max(1_000_000).optional(),
   contactPhone: z.string().trim().min(7).max(20).optional(),
+  availableFrom: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Launch date must be YYYY-MM-DD').nullable().optional(),
   isActive: z.boolean().optional(),
 })
 
@@ -107,6 +108,7 @@ export async function POST(request: NextRequest) {
         ...(data.perMileCents !== undefined ? { perMileCents: data.perMileCents } : {}),
         ...(data.baseFeeCents !== undefined ? { baseFeeCents: data.baseFeeCents } : {}),
         ...(data.contactPhone !== undefined ? { contactPhone: data.contactPhone } : {}),
+        ...(data.availableFrom !== undefined ? { availableFrom: data.availableFrom } : {}),
         ...(data.isActive !== undefined ? { isActive: data.isActive } : {}),
       },
     })
@@ -128,6 +130,7 @@ export async function POST(request: NextRequest) {
         perMileCents: center.perMileCents,
         baseFeeCents: center.baseFeeCents,
         contactPhone: center.contactPhone,
+        availableFrom: center.availableFrom,
       },
       request,
     })
