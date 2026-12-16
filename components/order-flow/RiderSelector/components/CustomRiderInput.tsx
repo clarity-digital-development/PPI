@@ -112,6 +112,12 @@ export function CustomRiderInput({
                 value={inputValue}
                 onChange={handleInputChange}
                 onBlur={onBlur}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    e.currentTarget.blur()
+                  }
+                }}
                 placeholder={rider.id === 'custom-car-garage' ? 'Enter # of cars' : 'Enter acres'}
                 className="flex-1 max-w-[150px]"
                 disabled={isDisabled}

@@ -78,31 +78,70 @@ export function RiderSelector({
   const pickupLocationRef = useRef(pickupLocation)
   pickupLocationRef.current = pickupLocation
   // The rider the open pop-up is about ("I meant to rent" takes it off), and
-  // an Acres/Car Garage rider still waiting for its box to lose focus.
+  // an Acres/Car Garage rider still waiting for typing to pause or blur.
   const promptRiderId = useRef<string | null>(null)
   const promptAfterTyping = useRef<string | null>(null)
+  const promptTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const selectedRidersRef = useRef(selectedRiders)
+  selectedRidersRef.current = selectedRiders
+
+  const clearPromptTimer = useCallback(() => {
+    if (promptTimerRef.current) {
+      clearTimeout(promptTimerRef.current)
+      promptTimerRef.current = null
+    }
+  }, [])
 
   const openPickupPrompt = useCallback((instanceId: string) => {
+    clearPromptTimer()
+    promptAfterTyping.current = null
     promptRiderId.current = instanceId
     setPickupDraft(pickupLocationRef.current ?? '')
     setPickupPromptOpen(true)
-  }, [])
+  }, [clearPromptTimer])
+
+  useEffect(() => clearPromptTimer, [clearPromptTimer])
 
   useEffect(() => {
     const pickups = selectedRiders.filter(r => r.source === 'at_property')
     const added = pickups.length > lastPickupCount.current
     lastPickupCount.current = pickups.length
-    if (!asksPickupLocation || !added) return
-    const newest = pickups[pickups.length - 1]
-    if (RIDERS.find(r => r.id === newest.riderId)?.requiresInput) {
-      promptAfterTyping.current = newest.instanceId
-    } else {
-      openPickupPrompt(newest.instanceId)
+    if (!asksPickupLocation) return
+
+    if (added) {
+      const newest = pickups[pickups.length - 1]
+      if (RIDERS.find(r => r.id === newest.riderId)?.requiresInput) {
+        promptAfterTyping.current = newest.instanceId
+      } else {
+        openPickupPrompt(newest.instanceId)
+        return
+      }
     }
-  }, [selectedRiders, asksPickupLocation, openPickupPrompt])
+
+    // If a custom-field pickup rider (Acres / Car Garage) is waiting to prompt,
+    // reset a short pause timer on every keystroke so the pop-up still appears
+    // on mobile/desktop even if the agent never taps outside the box (Ryan,
+    // Slack 2026-12-10: agents typed a number and missed the "I meant to rent"
+    // prompt). Clearing the input before the timer fires cancels it cleanly.
+    const waiting = promptAfterTyping.current
+    if (waiting) {
+      clearPromptTimer()
+      if (!selectedRiders.some(r => r.instanceId === waiting)) {
+        promptAfterTyping.current = null
+      } else {
+        promptTimerRef.current = setTimeout(() => {
+          const stillWaiting = promptAfterTyping.current
+          if (stillWaiting && selectedRidersRef.current.some(r => r.instanceId === stillWaiting)) {
+            openPickupPrompt(stillWaiting)
+          }
+        }, 900)
+      }
+    }
+  }, [selectedRiders, asksPickupLocation, openPickupPrompt, clearPromptTimer])
 
   const handleCustomInputBlur = () => {
     const waiting = promptAfterTyping.current
+    clearPromptTimer()
     promptAfterTyping.current = null
     // Cleared the box before leaving it: nothing was added, nothing to ask.
     if (waiting && selectedRiders.some(r => r.instanceId === waiting)) openPickupPrompt(waiting)
@@ -364,6 +403,11 @@ export function RiderSelector({
           <p className="text-xs text-gray-600">
             Meant to rent one of our riders? Choose Rent Riders at the top of this page.
           </p>
+          {!pickupLocation?.trim() && (
+            <p className="text-xs font-medium text-pink-700">
+              Required to continue when a Pickup/At property rider is selected.
+            </p>
+          )}
         </div>
       )}
 

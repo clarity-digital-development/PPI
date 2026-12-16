@@ -256,8 +256,25 @@ export function OrderWizard({ inventory, paymentMethods, onBehalfOf, placedForMe
         // 'stored' with no sign picked used to pass and emit a storage sign
         // line with no customer_sign_id.
         if (formData.second_post_sign_option === 'stored' && !formData.second_post_stored_sign_id) return false
+        if (
+          formData.second_post_riders.some(r => r.source === 'at_property') &&
+          !formData.second_post_rider_pickup_location?.trim()
+        ) {
+          return false
+        }
         return signChoiceProblem(formData) === null
       case 'rider':
+        // Any "Pickup/At property" rider needs a pickup location before leaving
+        // the step — stops agents from typing into a custom-field rider (Acres /
+        // Car Garage) and tapping Continue before the "I meant to rent" pop-up
+        // gets seen (Ryan, Slack 2026-12-10).
+        if (
+          formData.riders.some(r => r.source === 'at_property') &&
+          !formData.rider_pickup_location?.trim()
+        ) {
+          return false
+        }
+        return true
       case 'brochure':
         return true // Optional steps
       case 'lockbox':
