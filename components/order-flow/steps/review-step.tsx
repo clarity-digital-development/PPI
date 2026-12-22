@@ -16,6 +16,7 @@ import { PICKUP_FEE_DESCRIPTION, sanitizePickupAddress, signInstallDescription, 
 import { mainSignIsPickup, secondSignIsPickup, signChoiceProblem } from '../sign-choice'
 import { customRiderLabel } from '../RiderSelector/constants'
 import { withPickupLocation } from '@/lib/orders/rider-pickup'
+import { closedDayReason, getNextAvailableDate, toDateStr } from '@/lib/scheduling'
 
 // Post type values are now the display names themselves
 
@@ -39,6 +40,7 @@ export function ReviewStep({
   billedTo,
   adminView,
   editingCartItemId,
+  originalRequestedDate,
 }: StepProps) {
   // Edit mode reuses this step to save changes to an existing order (PATCH,
   // no re-charge) rather than creating + paying for a new one.
@@ -794,6 +796,18 @@ export function ReviewStep({
       setError(signProblem)
       return
     }
+    if (formData.schedule_type === 'specific_date' && formData.requested_date) {
+      const closed = closedDayReason(formData.requested_date)
+      if (closed) {
+        setError(closed)
+        return
+      }
+      const minDate = toDateStr(getNextAvailableDate())
+      if (formData.requested_date < minDate) {
+        setError(`Earliest available install date is ${minDate}. Please update the date on the Scheduling step.`)
+        return
+      }
+    }
     // The cart splits the out-of-area fee too now, so the agreement is captured
     // per row here rather than once at checkout — the batch endpoint rejects a
     // row without it.
@@ -1366,6 +1380,22 @@ export function ReviewStep({
       setError(signProblem)
       return
     }
+    if (
+      formData.schedule_type === 'specific_date' &&
+      formData.requested_date &&
+      formData.requested_date !== originalRequestedDate
+    ) {
+      const closed = closedDayReason(formData.requested_date)
+      if (closed) {
+        setError(closed)
+        return
+      }
+      const minDate = toDateStr(getNextAvailableDate())
+      if (formData.requested_date < minDate) {
+        setError(`Earliest available install date is ${minDate}. Please update the date on the Scheduling step.`)
+        return
+      }
+    }
     setIsSubmitting?.(true)
     setError(null)
     try {
@@ -1458,6 +1488,18 @@ export function ReviewStep({
     if (signProblem) {
       setError(signProblem)
       return
+    }
+    if (formData.schedule_type === 'specific_date' && formData.requested_date) {
+      const closed = closedDayReason(formData.requested_date)
+      if (closed) {
+        setError(closed)
+        return
+      }
+      const minDate = toDateStr(getNextAvailableDate())
+      if (formData.requested_date < minDate) {
+        setError(`Earliest available install date is ${minDate}. Please update the date on the Scheduling step.`)
+        return
+      }
     }
 
     // Check for payment method — not for a broker-billed agent: the server

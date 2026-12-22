@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { Zap, Calendar, Clock, AlertTriangle } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { DateInput } from '@/components/ui/DateInput'
 import type { StepProps } from '../types'
 import { PRICING } from '../types'
 // One source of truth for closed days and the 4pm cutoff — this step used
@@ -16,6 +17,7 @@ import {
   toDateStr,
   canExpediteNow,
   closedDayReason,
+  isClosedDay,
 } from '@/lib/scheduling'
 
 export function SchedulingStep({ formData, updateFormData, mode, originalRequestedDate, orderId }: StepProps) {
@@ -79,6 +81,25 @@ export function SchedulingStep({ formData, updateFormData, mode, originalRequest
   // the real rule, since this widens the range rather than whitelisting a day.
   const pickerMinStr = originalDate && originalDate < minDateStr ? originalDate : minDateStr
   const keptPastDate = !!originalDate && originalDate < minDateStr && formData.requested_date === originalDate
+  // Surface an inline error if a stale cart row arrived with a now-closed or past-cutoff date.
+  const staleDateReason = (() => {
+    if (
+      formData.schedule_type !== 'specific_date' ||
+      !formData.requested_date ||
+      formData.requested_date === originalDate
+    ) {
+      return null
+    }
+    const closed = closedDayReason(formData.requested_date)
+    if (closed) return closed
+    if (formData.requested_date < minDateStr) {
+      return isPreLaunch && launchLabel
+        ? `${areaLabel} launches ${launchLabel}. Please pick a date on or after ${launchLabel}.`
+        : `The earliest date we can install is ${minDateStr}. Please pick that date or later.`
+    }
+    return null
+  })()
+  const visibleDateError = dateError || staleDateReason
 
   // Same day only available before 4pm EST on an open day, and never before a
   // pre-launch center opens.
@@ -194,7 +215,7 @@ export function SchedulingStep({ formData, updateFormData, mode, originalRequest
               {isPreLaunch && launchLabel
                 ? `Available starting ${launchLabel} — choose Specific date below to pre-book.`
                 : isAfter4pm
-                ? `Since it's after 4pm EST, the earliest install date is ${nextAvailable.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}. (We're closed Saturdays and Sundays.)`
+                ? `Since it's after 4pm EST, the earliest install date is ${nextAvailable.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}. (We're closed Saturdays, Sundays, and holidays.)`
                 : `Orders placed before 4pm EST are installed the next business day (${nextAvailable.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}).`
               }
             </p>
@@ -252,18 +273,17 @@ export function SchedulingStep({ formData, updateFormData, mode, originalRequest
 
         {formData.schedule_type === 'specific_date' && (
           <div className="ml-14 p-4 bg-gray-50 rounded-lg">
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              Select Date
-            </label>
-            <input
-              type="date"
+            <DateInput
+              label="Select Date"
               min={pickerMinStr}
               value={formData.requested_date || ''}
-              onChange={(e) => handleDateChange(e.target.value)}
-              className="w-full px-4 py-2.5 rounded-lg border border-gray-200 focus:border-pink-500 focus:ring-2 focus:ring-pink-200 outline-none transition-all"
+              onChange={handleDateChange}
+              disabledDate={(d) => d !== originalDate && (isClosedDay(d) || d < minDateStr)}
+              clearable={false}
+              placeholder="Select install date"
             />
-            {dateError && (
-              <p className="text-xs text-red-600 mt-2">{dateError}</p>
+            {visibleDateError && (
+              <p className="text-xs text-red-600 mt-2">{visibleDateError}</p>
             )}
             {keptPastDate && (
               <p className="text-xs text-gray-600 mt-2">
@@ -348,7 +368,7 @@ export function SchedulingStep({ formData, updateFormData, mode, originalRequest
         <AlertTriangle className="w-5 h-5 flex-shrink-0 text-blue-600 mt-0.5" />
         <div className="space-y-1">
           <p>Next day install orders must be placed before 4pm EST. Orders placed after 4pm EST will be installed the following business day unless rush request is processed.</p>
-          <p>We are closed Saturday and Sunday.</p>
+          <p>We are closed Saturdays, Sundays, and holidays.</p>
         </div>
       </div>
     </div>

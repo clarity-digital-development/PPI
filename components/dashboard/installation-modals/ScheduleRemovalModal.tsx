@@ -2,9 +2,10 @@
 
 import { useState, useEffect } from 'react'
 import { Modal, Button, Input } from '@/components/ui'
+import { DateInput } from '@/components/ui/DateInput'
 import { SearchableSelect } from '@/components/ui/SearchableSelect'
-import { Calendar, Loader2, AlertCircle, CheckCircle, MapPin } from 'lucide-react'
-import { getNextAvailableDate, toDateStr, closedDayReason } from '@/lib/scheduling'
+import { Loader2, AlertCircle, CheckCircle, MapPin } from 'lucide-react'
+import { getNextAvailableDate, toDateStr, closedDayReason, isClosedDay } from '@/lib/scheduling'
 import { sameProperty } from '@/lib/installations/address-match'
 
 interface PickerInstallation {
@@ -336,12 +337,10 @@ export function ScheduleRemovalModal({
               </div>
             )}
 
-            <Input
-              type="date"
+            <DateInput
               label="Preferred Removal Date"
               value={removalDate}
-              onChange={(e) => {
-                const v = e.target.value
+              onChange={(v) => {
                 const reason = v ? closedDayReason(v) : null
                 if (reason) {
                   setError(reason)
@@ -351,8 +350,10 @@ export function ScheduleRemovalModal({
                 setRemovalDate(v)
               }}
               min={minDate}
-              icon={<Calendar className="w-5 h-5" />}
-              required
+              disabledDate={isClosedDay}
+              clearable={false}
+              placeholder="Select removal date"
+              helperText="We're closed Saturdays, Sundays, and holidays."
             />
 
             <div>

@@ -2,9 +2,10 @@
 
 import { useEffect, useState } from 'react'
 import { Header } from '@/components/dashboard'
-import { Card, CardContent, Badge, Tabs, TabsList, TabsTrigger, TabsContent, Button, Modal, Input, Select } from '@/components/ui'
+import { Card, CardContent, Badge, Tabs, TabsList, TabsTrigger, TabsContent, Button, Modal, Select } from '@/components/ui'
+import { DateInput } from '@/components/ui/DateInput'
 import { ScheduleTripModal, ScheduleRemovalModal } from '@/components/dashboard/installation-modals'
-import { getNextAvailableDate, toDateStr, closedDayReason } from '@/lib/scheduling'
+import { getNextAvailableDate, toDateStr, closedDayReason, isClosedDay } from '@/lib/scheduling'
 import {
   Loader2,
   MapPin,
@@ -202,6 +203,8 @@ export default function ServiceRequestsPage() {
   // request dated in the past, which would silently bounce server-side.
   // Honors the 4pm cutoff and closed days (Sat/Sun/holidays).
   const editMinDate = toDateStr(getNextAvailableDate())
+  const editingOriginalDate = editing?.requestedDate ? editing.requestedDate.slice(0, 10) : undefined
+  const editPickerMin = editingOriginalDate && editingOriginalDate < editMinDate ? editingOriginalDate : editMinDate
 
   const saveEdit = async () => {
     if (!editing) return
@@ -566,22 +569,25 @@ export default function ServiceRequestsPage() {
       {/* Edit Request Modal */}
       <Modal isOpen={!!editing} onClose={closeEdit} title="Edit Service Request">
         <div className="space-y-4">
-          <Input
-            type="date"
+          <DateInput
             label="Requested Date"
             value={editDate}
-            onChange={(e) => {
-              const v = e.target.value
-              const reason = v ? closedDayReason(v) : null
-              if (reason) {
-                setEditError(reason)
-                return
+            onChange={(v) => {
+              if (v && v !== editingOriginalDate) {
+                const reason = closedDayReason(v)
+                if (reason) {
+                  setEditError(reason)
+                  return
+                }
               }
               setEditError(null)
               setEditDate(v)
             }}
-            min={editMinDate}
-            required
+            min={editPickerMin}
+            disabledDate={(d) => d !== editingOriginalDate && (isClosedDay(d) || d < editMinDate)}
+            clearable={false}
+            placeholder="Select requested date"
+            helperText="We're closed Saturdays, Sundays, and holidays."
           />
 
           <div>

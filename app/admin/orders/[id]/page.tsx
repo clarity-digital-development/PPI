@@ -23,6 +23,8 @@ import {
   CalendarClock,
 } from 'lucide-react'
 import { Button, Badge, Card, CardContent, Modal } from '@/components/ui'
+import { DateInput } from '@/components/ui/DateInput'
+import { getNextAvailableDate, toDateStr, isClosedDay, closedDayReason } from '@/lib/scheduling'
 import { dollarsToCents, planOOAWaive, repriceWithoutFee, waiveRepriceProblem } from '@/lib/orders/ooa-waive-rules'
 
 interface PostRentalChargeRow {
@@ -1600,16 +1602,25 @@ export default function AdminOrderDetailPage() {
             Pick a new install date for order {order.orderNumber}. This only updates the schedule —
             items and pricing don&rsquo;t change, and it works even if this order is already invoiced.
           </p>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">New date</label>
-            <input
-              type="date"
-              value={rescheduleDate}
-              onChange={(e) => setRescheduleDate(e.target.value)}
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-transparent"
-              disabled={rescheduling}
-            />
-          </div>
+          <DateInput
+            label="New date"
+            value={rescheduleDate}
+            onChange={(val) => {
+              const reason = val ? closedDayReason(val) : null
+              if (reason) {
+                setRescheduleError(reason)
+                return
+              }
+              setRescheduleError(null)
+              setRescheduleDate(val)
+            }}
+            min={toDateStr(getNextAvailableDate())}
+            disabledDate={isClosedDay}
+            clearable={false}
+            disabled={rescheduling}
+            placeholder="Select install date"
+            helperText="We're closed Saturdays, Sundays, and holidays."
+          />
           {rescheduleError && (
             <div className="flex items-start gap-2 text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
               <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" />

@@ -2,10 +2,11 @@
 
 import { useState, useEffect } from 'react'
 import { Modal, Button, Input, Select } from '@/components/ui'
+import { DateInput } from '@/components/ui/DateInput'
 import { SearchableSelect } from '@/components/ui/SearchableSelect'
 import { Loader2, AlertCircle, CheckCircle, MapPin, Plus, DollarSign } from 'lucide-react'
 import { PRICING } from '@/lib/constants'
-import { getNextAvailableDate, toDateStr, closedDayReason } from '@/lib/scheduling'
+import { getNextAvailableDate, toDateStr, closedDayReason, isClosedDay } from '@/lib/scheduling'
 
 interface Installation {
   id: string
@@ -431,14 +432,15 @@ export function ScheduleTripModal({
             </div>
 
             {/* Preferred Date */}
-            <Input
-              type="date"
+            <DateInput
               label="Preferred Date"
               value={preferredDate}
-              onChange={(e) => handlePreferredDateChange(e.target.value)}
+              onChange={handlePreferredDateChange}
               min={minDate}
-              required
-              helperText="Next-day after 4pm EST is the soonest. We're closed Saturdays and Sundays."
+              disabledDate={isClosedDay}
+              clearable={false}
+              placeholder="Select preferred date"
+              helperText="Next-day after 4pm EST is the soonest. We're closed Saturdays, Sundays, and holidays."
             />
 
             {/* Notes */}

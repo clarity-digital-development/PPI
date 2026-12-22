@@ -62,6 +62,8 @@ export function canExpediteNow(): boolean {
 export const CLOSED_DATES: string[] = [
   '2026-09-07', // Labor Day (Ryan, Slack 2026-08-31)
   '2026-10-16', // closed — day before the wedding (Ryan, Slack 2026-09-02)
+  '2026-12-24', // Christmas Eve (Ryan, Slack 2026-12-22)
+  '2026-12-25', // Christmas Day (Ryan, Slack 2026-12-22)
 ]
 
 /**
@@ -268,22 +270,24 @@ export function validateScheduling(args: {
     return { ok: false, code: 'invalid_date_format', error: 'Invalid date format (expected YYYY-MM-DD).' }
   }
 
-  const closedReason = closedDayReason(args.requestedDate)
-  if (closedReason) {
-    return {
-      ok: false,
-      code: 'closed_day',
-      error: closedReason,
-    }
-  }
-
-  // Pre-launch floor takes precedence with a clear launch-date message.
+  // Pre-launch floor takes precedence with a clear launch-date message — checked
+  // before closedDayReason so an address-only edit moving an existing closed-day
+  // order into a pre-launch area (e.g. Atlanta) still surfaces `before_launch`.
   if (launchOpen && args.requestedDate < launchOpen) {
     const label = formatSchedulingDate(launchOpen)
     return {
       ok: false,
       code: 'before_launch',
       error: `${areaLabel} launches ${label}. Please pick an install date on or after ${label}.`,
+    }
+  }
+
+  const closedReason = closedDayReason(args.requestedDate)
+  if (closedReason) {
+    return {
+      ok: false,
+      code: 'closed_day',
+      error: closedReason,
     }
   }
 

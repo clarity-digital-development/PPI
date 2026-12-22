@@ -15,6 +15,7 @@ import { SchedulingStep } from './steps/scheduling-step'
 import { ReviewStep } from './steps/review-step'
 import type { OrderFormData } from './types'
 import { signChoiceProblem } from './sign-choice'
+import { isClosedDay, getNextAvailableDate, toDateStr } from '@/lib/scheduling'
 
 const steps = [
   { id: 'property', title: 'Property Info', component: PropertyStep },
@@ -297,13 +298,21 @@ export function OrderWizard({ inventory, paymentMethods, onBehalfOf, placedForMe
         // Only "specific_date" needs a date chosen. next_available and
         // expedited (same-day) proceed without one — previously expedited had
         // no requested_date so this returned false and disabled Continue.
-        return formData.schedule_type !== 'specific_date' || !!formData.requested_date
+        if (formData.schedule_type !== 'specific_date') return true
+        if (!formData.requested_date) return false
+        if (
+          formData.requested_date !== originalRequestedDate &&
+          (isClosedDay(formData.requested_date) || formData.requested_date < toDateStr(getNextAvailableDate()))
+        ) {
+          return false
+        }
+        return true
       case 'review':
         return true
       default:
         return true
     }
-  }, [currentStep, formData])
+  }, [currentStep, formData, originalRequestedDate])
 
   const CurrentStepComponent = steps[currentStep].component
 

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getCurrentUser } from '@/lib/auth-utils'
 import { chargeSecondOutOfAreaFee } from '@/lib/orders/out-of-area-charge'
+import { closedDayReason } from '@/lib/scheduling'
 
 export async function POST(
   request: NextRequest,
@@ -18,11 +19,20 @@ export async function POST(
     const body = await request.json()
     const { removal_date } = body
 
-    if (!removal_date) {
+    const removalDateStr = typeof removal_date === 'string' ? removal_date.trim() : ''
+    const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(removalDateStr)
+      ? new Date(removalDateStr + 'T12:00:00Z')
+      : null
+    if (!parsedDate || isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== removalDateStr) {
       return NextResponse.json(
-        { error: 'Removal date is required' },
+        { error: 'A valid removal date (YYYY-MM-DD) is required' },
         { status: 400 }
       )
+    }
+
+    const closedReason = closedDayReason(removalDateStr)
+    if (closedReason) {
+      return NextResponse.json({ error: closedReason }, { status: 400 })
     }
 
     // Get the installation
@@ -45,7 +55,7 @@ export async function POST(
       where: { id },
       data: {
         status: 'removal_scheduled',
-        removalDate: new Date(removal_date + 'T12:00:00Z'),
+        removalDate: new Date(removalDateStr + 'T12:00:00Z'),
       },
       select: { id: true, orderId: true, status: true, removalDate: true },
     })

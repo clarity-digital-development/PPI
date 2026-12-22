@@ -1,9 +1,10 @@
 'use client'
 
 import { useState } from 'react'
-import { Modal, Button, Input, Select } from '@/components/ui'
+import { Modal, Button, Select } from '@/components/ui'
+import { DateInput } from '@/components/ui/DateInput'
 import { Loader2, AlertCircle, CheckCircle } from 'lucide-react'
-import { getNextAvailableDate, toDateStr, closedDayReason } from '@/lib/scheduling'
+import { getNextAvailableDate, toDateStr, closedDayReason, isClosedDay } from '@/lib/scheduling'
 
 interface RequestServiceModalProps {
   isOpen: boolean
@@ -133,12 +134,10 @@ export function RequestServiceModal({
               />
             </div>
 
-            <Input
-              type="date"
+            <DateInput
               label="Preferred Date"
               value={preferredDate}
-              onChange={(e) => {
-                const v = e.target.value
+              onChange={(v) => {
                 const reason = v ? closedDayReason(v) : null
                 if (reason) {
                   setError(reason)
@@ -148,7 +147,10 @@ export function RequestServiceModal({
                 setPreferredDate(v)
               }}
               min={minDate}
-              required
+              disabledDate={isClosedDay}
+              clearable={false}
+              placeholder="Select preferred date"
+              helperText="We're closed Saturdays, Sundays, and holidays."
             />
 
             <div>

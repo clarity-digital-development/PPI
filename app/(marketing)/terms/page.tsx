@@ -40,8 +40,8 @@ export default function TermsPage() {
                     Rush orders are subject to availability.
                   </p>
                   <p>
-                    Business days are <strong>Monday through Friday</strong>. Saturday and Sunday we are closed.
-                    Any orders made after 4pm EST on Friday will be installed Monday.
+                    Business days are <strong>Monday through Friday</strong>. We are closed Saturdays, Sundays, and holidays.
+                    Any orders made after 4pm EST on Friday will be installed the next open business day.
                   </p>
                 </div>
               </section>

@@ -5,7 +5,14 @@ import { useParams } from 'next/navigation'
 import Link from 'next/link'
 import { Header, CompletePaymentButton } from '@/components/dashboard'
 import { Card, CardContent, Button, Badge, Modal } from '@/components/ui'
-import { easternMidnightMs } from '@/lib/scheduling'
+import { DateInput } from '@/components/ui/DateInput'
+import {
+  easternMidnightMs,
+  getEarliestInstallDate,
+  formatSchedulingDate,
+  closedDayReason,
+  isClosedDay,
+} from '@/lib/scheduling'
 import {
   MapPin,
   Calendar,
@@ -609,6 +616,7 @@ export default function OrderDetailsPage() {
         isOpen={rescheduleOpen}
         onClose={() => setRescheduleOpen(false)}
         orderId={order.id}
+        propertyZip={order.propertyZip}
         currentDate={order.scheduledDate}
         onSuccess={() => {
           setRescheduleOpen(false)
@@ -758,25 +766,82 @@ interface RescheduleModalProps {
   isOpen: boolean
   onClose: () => void
   orderId: string
+  propertyZip?: string | null
   currentDate: string | null
   onSuccess: () => void
 }
 
-function RescheduleModal({ isOpen, onClose, orderId, currentDate, onSuccess }: RescheduleModalProps) {
+function RescheduleModal({ isOpen, onClose, orderId, propertyZip, currentDate, onSuccess }: RescheduleModalProps) {
   const [date, setDate] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [launchCenter, setLaunchCenter] = useState<{
+    availableFrom: string | null
+    centerName: string | null
+  }>({ availableFrom: null, centerName: null })
 
   useEffect(() => {
-    if (isOpen) {
-      setDate(currentDate ? currentDate.slice(0, 10) : '')
-      setSubmitting(false)
-      setErrorMessage(null)
+    if (!isOpen) return
+    setDate(currentDate ? currentDate.slice(0, 10) : '')
+    setSubmitting(false)
+    setErrorMessage(null)
+
+    const zip = propertyZip?.trim().slice(0, 5)
+    if (!zip || !/^\d{5}$/.test(zip)) {
+      setLaunchCenter({ availableFrom: null, centerName: null })
+      return
     }
-  }, [isOpen, currentDate])
+    let cancelled = false
+    const qs = new URLSearchParams({ zip, orderId })
+    fetch(`/api/service-area/quote?${qs.toString()}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled) return
+        setLaunchCenter({
+          availableFrom: typeof data?.availableFrom === 'string' ? data.availableFrom : null,
+          centerName: typeof data?.centerName === 'string' ? data.centerName : null,
+        })
+      })
+      .catch(() => {
+        if (!cancelled) setLaunchCenter({ availableFrom: null, centerName: null })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isOpen, currentDate, propertyZip, orderId])
+
+  const { minDateStr, isPreLaunch, launchDateStr } = getEarliestInstallDate(launchCenter.availableFrom)
+  const launchLabel = launchDateStr ? formatSchedulingDate(launchDateStr) : null
+  const areaLabel = launchCenter.centerName ? `${launchCenter.centerName} service` : 'Service in this area'
+
+  const validatePickedDate = (val: string): string | null => {
+    if (val < minDateStr) {
+      return isPreLaunch && launchLabel
+        ? `${areaLabel} launches ${launchLabel}. Please pick a date on or after ${launchLabel}.`
+        : `Earliest available install date is ${minDateStr}. Please pick that date or later.`
+    }
+    return closedDayReason(val)
+  }
+
+  const handleDateChange = (val: string) => {
+    if (val) {
+      const problem = validatePickedDate(val)
+      if (problem) {
+        setErrorMessage(problem)
+        return
+      }
+    }
+    setErrorMessage(null)
+    setDate(val)
+  }
 
   async function submit() {
     if (!date) return
+    const problem = validatePickedDate(date)
+    if (problem) {
+      setErrorMessage(problem)
+      return
+    }
     setSubmitting(true)
     setErrorMessage(null)
     try {
@@ -797,21 +862,25 @@ function RescheduleModal({ isOpen, onClose, orderId, currentDate, onSuccess }: R
     }
   }
 
+  const dateInvalid = !date || !!validatePickedDate(date)
+
   return (
     <Modal isOpen={isOpen} onClose={submitting ? () => {} : onClose} title="Change Install Date">
       <div className="space-y-4">
         <p className="text-sm text-gray-700">
           Pick a new install date. This only updates the schedule — items and pricing on this order don&apos;t change.
         </p>
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1.5">New date</label>
-          <input
-            type="date"
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-            className="block w-full rounded-md border border-gray-300 bg-white px-4 py-2.5 text-gray-900 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-transparent transition-all duration-200"
-          />
-        </div>
+        <DateInput
+          label="New date"
+          value={date}
+          onChange={handleDateChange}
+          min={minDateStr}
+          disabledDate={isClosedDay}
+          clearable={false}
+          disabled={submitting}
+          placeholder="Select install date"
+          helperText="We're closed Saturdays, Sundays, and holidays."
+        />
         {errorMessage && (
           <p className="text-sm text-error">{errorMessage}</p>
         )}
@@ -819,7 +888,7 @@ function RescheduleModal({ isOpen, onClose, orderId, currentDate, onSuccess }: R
           <Button variant="secondary" onClick={onClose} disabled={submitting}>
             Cancel
           </Button>
-          <Button onClick={submit} disabled={submitting || !date} isLoading={submitting}>
+          <Button onClick={submit} disabled={submitting || dateInvalid} isLoading={submitting}>
             Save New Date
           </Button>
         </div>
