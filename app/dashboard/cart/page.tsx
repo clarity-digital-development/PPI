@@ -20,6 +20,7 @@ import {
   Pencil,
 } from 'lucide-react'
 import { getStripe } from '@/lib/stripe/client'
+import { isTaxExemptPostType } from '@/lib/orders/pricing'
 
 interface PaymentMethod {
   id: string
@@ -367,7 +368,11 @@ export default function CartPage() {
             </h2>
             <p className="text-sm text-gray-600 mt-0.5">
               Grand total: <span className="font-semibold text-gray-900">${grandTotal.toFixed(2)}</span>{' '}
-              <span className="text-gray-400">(approx. — final total includes tax)</span>
+              <span className="text-gray-400">
+                {items.length > 0 && items.every((i) => isTaxExemptPostType(i.formData.post_type))
+                  ? '(no sales tax — own post)'
+                  : '(approx. — final total confirmed at checkout)'}
+              </span>
             </p>
           </div>
           {items.length > 0 && rowsEditable && (

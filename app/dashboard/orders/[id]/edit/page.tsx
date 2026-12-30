@@ -74,6 +74,7 @@ export default function EditOrderPage() {
           propertyZip?: string
           keepsLockedServiceAreaFee?: boolean
           keepsUnsplitServiceAreaFee?: boolean
+          keepsLegacyOwnPostTax?: boolean
         }
 
         // Set flatFee BEFORE setFormData so first paint already has the flat-fee
@@ -141,6 +142,8 @@ export default function EditOrderPage() {
           keepsLockedFee: !!order.keepsLockedServiceAreaFee,
           // Same rule the edit route applies to split vs whole.
           keepsUnsplitFee: !!order.keepsUnsplitServiceAreaFee,
+          // Same rule the edit route applies to legacy taxed "My Own Post" orders.
+          keepsLegacyOwnPostTax: !!order.keepsLegacyOwnPostTax,
         })
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to load order')

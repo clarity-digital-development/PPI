@@ -11,7 +11,7 @@ import { useCart, NO_AGENT_LABEL } from '@/lib/cart'
 import { lockboxDescriptionSuffix } from '@/lib/orders/lockbox-description'
 import type { StepProps } from '../types'
 import { PRICING } from '../types'
-import { FLAT_FEE_BASE, computeOrderPricing, computeDiscountableSubtotal, type OrderItemForPricing } from '@/lib/orders/pricing'
+import { FLAT_FEE_BASE, computeOrderPricing, computeDiscountableSubtotal, isTaxExemptPostType, type OrderItemForPricing } from '@/lib/orders/pricing'
 import { PICKUP_FEE_DESCRIPTION, sanitizePickupAddress, signInstallDescription, signLocationToCategory } from '@/lib/orders/sign-descriptions'
 import { mainSignIsPickup, secondSignIsPickup, signChoiceProblem } from '../sign-choice'
 import { customRiderLabel } from '../RiderSelector/constants'
@@ -398,6 +398,8 @@ export function ReviewStep({
     discount = formData.discount
   }
 
+  const taxExempt = isTaxExemptPostType(formData.post_type) && !(isEdit && editMeta?.keepsLegacyOwnPostTax)
+
   const pricing = computeOrderPricing({
     items: pricingItemsTagged,
     hasPostType: !!formData.post_type,
@@ -407,6 +409,7 @@ export function ReviewStep({
     // The helper computes 6% fallback tax; if the server's Stripe Tax preview
     // returned a different value, override here so the display matches.
     taxOverride: calculatedTax !== null ? calculatedTax : undefined,
+    taxExempt,
   })
 
   const subtotal = pricing.subtotal
@@ -430,7 +433,7 @@ export function ReviewStep({
   const isPositiveNumber = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0
   const flatFeeBase = isEdit && isPositiveNumber(editMeta?.flatFeeBase) ? editMeta!.flatFeeBase! : FLAT_FEE_BASE
   const flatFeeFuel = isEdit && isPositiveNumber(editMeta?.flatFeeFuel) ? editMeta!.flatFeeFuel! : PRICING.fuel_surcharge
-  const flatTax = Math.round(flatFeeBase * PRICING.tax_rate * 100) / 100
+  const flatTax = taxExempt ? 0 : Math.round(flatFeeBase * PRICING.tax_rate * 100) / 100
   // The flat rate alone, for the "billed a flat $X per order" note...
   const flatRateTotal = Math.round((flatFeeBase + flatFeeFuel + flatTax) * 100) / 100
   // ...and what is actually charged: the out-of-area fee rides on top, untaxed,
@@ -563,19 +566,33 @@ export function ReviewStep({
     // "quoted tax ≠ charged tax" problem this function was just fixed for.
   }, [formData.post_type, formData.sign_option, formData.riders, formData.lockbox_option, formData.wire_frame_quantity, formData.solar_lighting_quantity, formData.second_post_enabled, formData.second_post_sign_option, formData.second_post_riders, formData.second_post_wire_frame_quantity, formData.second_post_solar_lighting_quantity, formData.brochure_option, formData.wood_panel_sign_build, formData.wood_panel_materials, lockboxInstall])
 
-  // Fetch tax from Stripe Tax API
+  // Fetch tax from Stripe Tax API (skipped when customer supplies their own post)
   useEffect(() => {
+    if (taxExempt) {
+      setCalculatedTax(0)
+      setTaxRate('0%')
+      setLoadingTax(false)
+      return
+    }
+
+    // Reset any prior exempt/stale preview before re-fetching for a taxable post.
+    setCalculatedTax(null)
+    setTaxRate('6%')
+
+    // Only calculate if we have address info and items
+    if (!formData.property_city || !formData.property_state || !formData.property_zip) {
+      setLoadingTax(false)
+      return
+    }
+
+    const items = buildTaxItems()
+    if (items.length === 0) {
+      setLoadingTax(false)
+      return
+    }
+
+    let cancelled = false
     const fetchTax = async () => {
-      // Only calculate if we have address info and items
-      if (!formData.property_city || !formData.property_state || !formData.property_zip) {
-        return
-      }
-
-      const items = buildTaxItems()
-      if (items.length === 0) {
-        return
-      }
-
       setLoadingTax(true)
       try {
         const res = await fetch('/api/tax/calculate', {
@@ -585,6 +602,7 @@ export function ReviewStep({
             items,
             expedite_fee: expediteFee,
             discount: discount,
+            post_type: formData.post_type,
             address: {
               line1: formData.property_address,
               city: formData.property_city,
@@ -594,10 +612,10 @@ export function ReviewStep({
           }),
         })
 
-        if (res.ok) {
+        if (!cancelled && res.ok) {
           const data = await res.json()
           setCalculatedTax(data.tax)
-          if (data.tax_rate) {
+          if (typeof data.tax_rate === 'number' && Number.isFinite(data.tax_rate) && data.tax_rate > 0) {
             setTaxRate(`${(data.tax_rate * 100).toFixed(1)}%`)
           }
         }
@@ -605,12 +623,17 @@ export function ReviewStep({
         console.error('Error fetching tax:', err)
         // Keep using fallback tax
       } finally {
-        setLoadingTax(false)
+        if (!cancelled) setLoadingTax(false)
       }
     }
 
     fetchTax()
+    return () => {
+      cancelled = true
+    }
   }, [
+    taxExempt,
+    formData.post_type,
     formData.property_address,
     formData.property_city,
     formData.property_state,
@@ -1729,8 +1752,9 @@ export function ReviewStep({
           {isFlatFee && (
             <>
               <div className="rounded-lg bg-pink-50 border border-pink-200 p-2 text-xs text-pink-700">
-                Flat-fee account — billed a flat ${flatRateTotal.toFixed(2)} per order regardless of items selected
-                {serviceAreaSurcharge > 0 ? ', plus the out-of-area fee below.' : '.'}
+                {taxExempt
+                  ? `Flat-fee account — billed $${flatRateTotal.toFixed(2)} (tax-exempt with your own post${serviceAreaSurcharge > 0 ? ', plus the out-of-area fee below' : ''}).`
+                  : `Flat-fee account — billed a flat $${flatRateTotal.toFixed(2)} per order regardless of items selected${serviceAreaSurcharge > 0 ? ', plus the out-of-area fee below' : ''}.`}
               </div>
               <div className="flex justify-between text-sm">
                 <span className="text-gray-600">Flat Installation Fee</span>
@@ -1747,7 +1771,7 @@ export function ReviewStep({
                 <span className="text-gray-900">${flatFeeFuel.toFixed(2)}</span>
               </div>
               <div className="flex justify-between text-sm">
-                <span className="text-gray-600">Sales Tax (6%)</span>
+                <span className="text-gray-600">Sales Tax ({taxExempt ? 'Exempt — own post' : '6%'})</span>
                 <span className="text-gray-900">${flatTax.toFixed(2)}</span>
               </div>
               {ooaGate}
@@ -1845,7 +1869,7 @@ export function ReviewStep({
           )}
           <div className="flex justify-between text-sm">
             <span className="text-gray-600">
-              Sales Tax ({taxRate})
+              Sales Tax ({taxExempt ? 'Exempt — own post' : taxRate})
               {loadingTax && <Loader2 className="w-3 h-3 inline ml-1 animate-spin" />}
             </span>
             <span className="text-gray-900">${tax.toFixed(2)}</span>
@@ -1859,18 +1883,18 @@ export function ReviewStep({
               Pickup is included &mdash; that&apos;s about ${(total / 2).toFixed(2)} per trip.
             </p>
           )}
-          {isEdit && editMeta && Math.abs(total - editMeta.originalTotal) >= 0.01 && (
+          </>
+          )}
+          {isEdit && editMeta && Math.abs(displayTotal - editMeta.originalTotal) >= 0.01 && (
             <div className={cn(
               'flex justify-between text-sm font-medium pt-1',
-              total > editMeta.originalTotal ? 'text-amber-600' : 'text-green-600'
+              displayTotal > editMeta.originalTotal ? 'text-amber-600' : 'text-green-600'
             )}>
-              <span>{total > editMeta.originalTotal ? 'Additional charge vs. original' : 'Reduced vs. original'}</span>
+              <span>{displayTotal > editMeta.originalTotal ? 'Additional charge vs. original' : 'Reduced vs. original'}</span>
               <span>
-                {total > editMeta.originalTotal ? '+' : '-'}${Math.abs(total - editMeta.originalTotal).toFixed(2)}
+                {displayTotal > editMeta.originalTotal ? '+' : '-'}${Math.abs(displayTotal - editMeta.originalTotal).toFixed(2)}
               </span>
             </div>
-          )}
-          </>
           )}
         </div>
       </div>

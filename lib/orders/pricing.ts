@@ -40,6 +40,100 @@ export const BYO_POST_TYPE = 'My Own Post'
 export function postRentalApplies(postType: string | null | undefined): boolean {
   return !!postType && postType !== BYO_POST_TYPE && postType !== 'open_house'
 }
+
+/**
+ * Whether an order is tax-exempt because the customer is supplying their own
+ * post ("My Own Post") rather than renting a Pink Posts post (Ryan, Slack
+ * 2026-12-23: without a post rental, the order is a pure service and not a
+ * taxed event in Kentucky).
+ */
+export function isTaxExemptPostType(postType: string | null | undefined): boolean {
+  return postType === BYO_POST_TYPE
+}
+
+/**
+ * Whether an existing "My Own Post" order was placed under the legacy taxed
+ * policy (before 2026-12-30) and should stay taxed on edits so a note/date/
+ * gate-code edit never manufactures a phantom refund or invoice credit.
+ *
+ * Un-invoiced orders: `order.tax` is live, so `Number(order.tax) > 0` on a
+ * "My Own Post" order is exact.
+ *
+ * Already-invoiced orders (`invoiceId` set): `order.tax` is frozen at bundle
+ * time, so a post-2026-12-30 edit that switched a taxed vinyl order TO "My Own
+ * Post" leaves `order.tax > 0` while anchoring `postInvoiceBaselineCents` at
+ * the tax-exempt total. When `postInvoiceBaselineCents` is set, compare the
+ * current items' taxed vs. tax-exempt totals against that anchor to tell which
+ * regime the order is currently anchored in (so a second note-only edit never
+ * flips an already-exempt order back to taxed).
+ */
+export function keepsLegacyOwnPostTax(order: {
+  postType?: { name: string } | null
+  tax: unknown
+  invoiceId?: string | null
+  postInvoiceBaselineCents?: number | null
+  flatFeeApplied?: boolean
+  flatFeeBase?: unknown
+  subtotal?: unknown
+  fuelSurcharge?: unknown
+  noPostSurcharge?: unknown
+  isExpedited?: boolean
+  discount?: unknown
+  serviceAreaSurchargeCents?: number | null
+  promoCode?: { isActive: boolean; discountType: string; discountValue: unknown } | null
+  orderItems?: { itemType: string; itemCategory?: string | null; totalPrice: unknown }[]
+}): boolean {
+  if (!isTaxExemptPostType(order.postType?.name)) return false
+  if (Number(order.tax) <= 0) return false
+  if (
+    order.invoiceId &&
+    order.postInvoiceBaselineCents !== null &&
+    order.postInvoiceBaselineCents !== undefined &&
+    order.orderItems
+  ) {
+    const items: OrderItemForPricing[] = order.orderItems.map((it) => ({
+      item_type: it.itemType,
+      item_category: it.itemCategory ?? undefined,
+      total_price: Number(it.totalPrice),
+    }))
+    const surchargeFromLines = items
+      .filter((it) => it.item_type === 'surcharge')
+      .reduce((s, it) => s + it.total_price, 0)
+    const lockedSurcharge = (order.serviceAreaSurchargeCents ?? 0) / 100
+    const shortfall = Math.max(0, lockedSurcharge - surchargeFromLines)
+    if (shortfall > 0) {
+      items.push({ item_type: 'surcharge', total_price: shortfall })
+    }
+    const fuel = Number(order.fuelSurcharge ?? FUEL_SURCHARGE)
+    const price = (taxExempt: boolean) =>
+      order.flatFeeApplied
+        ? computeFlatFeePricing(
+            fuel,
+            lockedFlatBase({ subtotal: order.subtotal, flatFeeBase: order.flatFeeBase }),
+            lockedSurcharge,
+            taxExempt
+          )
+        : computeOrderPricing({
+            items,
+            hasPostType: Number(order.noPostSurcharge ?? 0) === 0,
+            isExpedited: !!order.isExpedited,
+            discount: discountForExistingOrder(items, {
+              isFlatFee: false,
+              promoCode: order.promoCode ?? null,
+              savedDiscount: Number(order.discount ?? 0),
+            }),
+            fuelSurchargeOverride: fuel,
+            taxExempt,
+          })
+    const taxedCents = Math.round(price(false).total * 100)
+    const exemptCents = Math.round(price(true).total * 100)
+    return (
+      Math.abs(order.postInvoiceBaselineCents - taxedCents) <
+      Math.abs(order.postInvoiceBaselineCents - exemptCents)
+    )
+  }
+  return true
+}
 export const FALLBACK_TAX_RATE = 0.06 // KY 6% fallback when Stripe Tax unavailable / returns 0
 export const EXPEDITE_FEE = 50
 // Sign picked up from the agent's home/office instead of waiting at the
@@ -95,10 +189,12 @@ export function computeFlatFeePricing(
    * like the surcharge line on a normal order (UNTAXED_ITEM_TYPES).
    */
   serviceAreaFee = 0,
+  /** True when the customer supplies their own post ("My Own Post") — no sales tax. */
+  taxExempt = false,
 ): ComputedOrderPricing {
   const fuel = fuelOverride !== undefined ? fuelOverride : FUEL_SURCHARGE
   const base = baseOverride !== undefined ? baseOverride : FLAT_FEE_BASE
-  const tax = Math.round(base * FALLBACK_TAX_RATE * 100) / 100
+  const tax = taxExempt ? 0 : Math.round(base * FALLBACK_TAX_RATE * 100) / 100
   const fee = serviceAreaFee > 0 ? Math.round(serviceAreaFee * 100) / 100 : 0
   const subtotal = Math.round((base + fee) * 100) / 100
   const total = Math.round((subtotal + fuel + tax) * 100) / 100
@@ -236,6 +332,7 @@ export function computeOrderPricing(params: {
   fuelSurchargeWaived?: boolean
   fuelSurchargeOverride?: number
   taxOverride?: number
+  taxExempt?: boolean
 }): ComputedOrderPricing {
   const subtotal = params.items.reduce((sum, i) => sum + i.total_price, 0)
   const surchargeSum = params.items
@@ -251,9 +348,11 @@ export function computeOrderPricing(params: {
 
   const discountedSubtotal = Math.max(0, subtotal - discount)
   const taxableAmount = Math.max(0, discountedSubtotal - surchargeSum) + expediteFee + noPostSurcharge
-  const tax = params.taxOverride !== undefined
-    ? params.taxOverride
-    : Math.round(taxableAmount * FALLBACK_TAX_RATE * 100) / 100
+  const tax = params.taxExempt
+    ? 0
+    : params.taxOverride !== undefined
+      ? params.taxOverride
+      : Math.round(taxableAmount * FALLBACK_TAX_RATE * 100) / 100
   const total = discountedSubtotal + fuelSurcharge + expediteFee + noPostSurcharge + tax
 
   return { subtotal, discount, fuelSurcharge, noPostSurcharge, expediteFee, tax, total }

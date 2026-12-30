@@ -33,6 +33,7 @@ export interface InvoiceOrder {
   property_state: string
   property_zip: string
   subtotal: number
+  tax?: number
   total: number
   // CR4: flat-fee orders bill a single line ($60 base; fuel + tax show in the
   // invoice Total) instead of the real à-la-carte items.

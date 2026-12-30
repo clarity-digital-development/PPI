@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getCurrentUser } from '@/lib/auth-utils'
 import { keepsLockedServiceAreaFee, keepsUnsplitServiceAreaFee } from '@/lib/orders/service-area-lock'
+import { keepsLegacyOwnPostTax } from '@/lib/orders/pricing'
 import { payerIdOf } from '@/lib/orders/effective-payer'
 import { isSettableOrderStatus, orderStatusErrorResponse, setOrderStatus } from '@/lib/orders/set-order-status'
 
@@ -39,7 +40,7 @@ export async function GET(
         // edit mode and the displayed discount stays frozen at the order's
         // original-placement value while the server recomputes against the
         // new subtotal — silent display vs. saved-total drift.
-        promoCode: { select: { code: true, id: true, discountType: true, discountValue: true } },
+        promoCode: { select: { code: true, id: true, isActive: true, discountType: true, discountValue: true } },
       },
     })
 
@@ -79,6 +80,9 @@ export async function GET(
       // Whether a re-priced fee stays ONE unsplit amount — an invoice-account
       // order placed before those split too. Same rule as the edit route.
       keepsUnsplitServiceAreaFee: keepsUnsplitServiceAreaFee(order),
+      // Whether a pre-2026-12-30 taxed "My Own Post" order stays taxed on edit
+      // — same rule as PATCH /api/orders/[id]/edit so ReviewStep previews exact math.
+      keepsLegacyOwnPostTax: keepsLegacyOwnPostTax(order),
       paid_at: order.paidAt ? order.paidAt.toISOString() : null,
       scheduled_date: order.scheduledDate ? order.scheduledDate.toISOString() : null,
       refund_id: order.refundId ?? null,

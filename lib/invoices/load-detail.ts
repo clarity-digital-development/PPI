@@ -85,6 +85,7 @@ export async function loadInvoiceDetailForPdf(invoiceId: string): Promise<Invoic
       property_state: o.propertyState,
       property_zip: o.propertyZip,
       subtotal: Number(o.subtotal),
+      tax: Number(o.tax),
       total: Number(o.total),
       flat_fee_applied: o.flatFeeApplied,
       flat_fee_base: o.flatFeeBase !== null ? Number(o.flatFeeBase) : null,

@@ -86,6 +86,7 @@ export default function AdminEditOrderPage() {
           propertyZip?: string
           keepsLockedServiceAreaFee?: boolean
           keepsUnsplitServiceAreaFee?: boolean
+          keepsLegacyOwnPostTax?: boolean
         }
 
         if (order.status === 'completed' || order.status === 'cancelled') {
@@ -122,6 +123,8 @@ export default function AdminEditOrderPage() {
           keepsLockedFee: !!order.keepsLockedServiceAreaFee,
           // Same rule the edit route applies to split vs whole.
           keepsUnsplitFee: !!order.keepsUnsplitServiceAreaFee,
+          // Same rule the edit route applies to legacy taxed "My Own Post" orders.
+          keepsLegacyOwnPostTax: !!order.keepsLegacyOwnPostTax,
         })
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to load order')

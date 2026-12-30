@@ -23,6 +23,7 @@ import {
   computeFlatFeePricing,
   computeOrderPricing,
   discountForExistingOrder,
+  isTaxExemptPostType,
   lockedFlatBase,
   type OrderItemForPricing,
 } from '@/lib/orders/pricing'
@@ -111,6 +112,7 @@ export interface WaivePricingOrder {
   isExpedited: boolean
   flatFeeApplied: boolean
   flatFeeBase?: Money | null
+  postType?: { name: string } | null
   promoCode: { isActive: boolean; discountType: string; discountValue: Money } | null
   orderItems: { itemType: string; itemCategory: string | null; totalPrice: Money }[]
 }
@@ -141,9 +143,10 @@ export function repriceWithoutFee(
   }))
   const kept = all.filter((i) => i.item_type !== 'surcharge')
   const fuel = Number(o.fuelSurcharge.toString())
+  const taxExempt = isTaxExemptPostType(o.postType?.name) && dollarsToCents(o.tax) === 0
   const price = (items: OrderItemForPricing[], feeDollars: number) =>
     o.flatFeeApplied
-      ? computeFlatFeePricing(fuel, lockedFlatBase(o), feeDollars)
+      ? computeFlatFeePricing(fuel, lockedFlatBase(o), feeDollars, taxExempt)
       : computeOrderPricing({
           items,
           // The stored noPostSurcharge records how the order was priced — the
@@ -156,6 +159,7 @@ export function repriceWithoutFee(
             savedDiscount: Number(o.discount.toString()),
           }),
           fuelSurchargeOverride: fuel,
+          taxExempt,
         })
   const before = price(all, installCents / 100)
   const after = price(kept, 0)

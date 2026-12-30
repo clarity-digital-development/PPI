@@ -9,7 +9,7 @@ import { resolveAssignedAgent } from '@/lib/orders/assigned-agent'
 import { audit, AuditAction } from '@/lib/audit'
 import { chargePaymentMethod, isDetachedPaymentMethodError } from '@/lib/stripe'
 import { resolveEffectivePayer, payerIdOf, resolveActiveBillToBroker } from '@/lib/orders/effective-payer'
-import { computeFlatFeePricing, computeOrderPricing, discountForExistingOrder, lockedFlatBase, NO_POST_SURCHARGE, postRentalApplies, type OrderItemForPricing } from '@/lib/orders/pricing'
+import { computeFlatFeePricing, computeOrderPricing, discountForExistingOrder, isTaxExemptPostType, keepsLegacyOwnPostTax, lockedFlatBase, NO_POST_SURCHARGE, postRentalApplies, type OrderItemForPricing } from '@/lib/orders/pricing'
 import { keepsLockedServiceAreaFee, keepsUnsplitServiceAreaFee } from '@/lib/orders/service-area-lock'
 import { applyPickupFeePolicy, lockedPickupFeeDecision } from '@/lib/orders/pickup-fee'
 import { isPickupFeeWaivedForPayer } from '@/lib/orders/pickup-fee-waiver'
@@ -109,7 +109,7 @@ export async function PATCH(
           : user.role === 'team_admin'
             ? { id, OR: [{ userId: user.id }, { placedByUserId: user.id }] }
             : { id, userId: user.id },
-      include: { orderItems: true, promoCode: true },
+      include: { orderItems: true, promoCode: true, postType: { select: { name: true } } },
     })
 
     if (!existingOrder) {
@@ -292,7 +292,14 @@ export async function PATCH(
     // them kept rent switched off forever. Note 'none'/'' must normalise to
     // null — postRentalApplies would read the literal string 'none' as a real
     // post name.
-    const newPostRentalDisabled = !postRentalApplies(!pt || pt === 'none' ? null : pt)
+    const normalizedNewPostType = !pt || pt === 'none' ? null : pt
+    const newPostRentalDisabled = !postRentalApplies(normalizedNewPostType)
+    // Preserve legacy pre-2026-12-30 taxed "My Own Post" orders on edit so a
+    // note/date/gate-code change never manufactures a phantom refund or invoice
+    // credit (mirrors fuel/flatFeeBase/OOA locks and lib/orders/ooa-waive-rules.ts).
+    const legacyTaxedOwnPost = keepsLegacyOwnPostTax(existingOrder)
+    const newTaxExempt = isTaxExemptPostType(normalizedNewPostType) && !legacyTaxedOwnPost
+    const oldTaxExempt = isTaxExemptPostType(existingOrder.postType?.name) && !legacyTaxedOwnPost
 
     // ---- Recompute pricing ----
     // The diff between this new total and the existing order.total is charged
@@ -640,13 +647,14 @@ export async function PATCH(
     // Flat: the order's own locked rate (subtotal less its fee — NOT the raw
     // subtotal, which now carries the fee) plus the locked/re-resolved fee.
     const pricing = isFlatFee
-      ? computeFlatFeePricing(Number(existingOrder.fuelSurcharge), lockedFlatBase(existingOrder), lockedSurcharge)
+      ? computeFlatFeePricing(Number(existingOrder.fuelSurcharge), lockedFlatBase(existingOrder), lockedSurcharge, newTaxExempt)
       : computeOrderPricing({
           items: pricingItems,
           hasPostType,
           isExpedited: effectiveIsExpedited,
           discount,
           fuelSurchargeOverride: Number(existingOrder.fuelSurcharge),
+          taxExempt: newTaxExempt,
         })
 
     const newSubtotal = pricing.subtotal
@@ -690,7 +698,7 @@ export async function PATCH(
         oldPricingItems.push({ item_type: 'surcharge', total_price: oldShortfall })
       }
       const oldPricing = isFlatFee
-        ? computeFlatFeePricing(Number(existingOrder.fuelSurcharge), lockedFlatBase(existingOrder), oldLockedSurcharge)
+        ? computeFlatFeePricing(Number(existingOrder.fuelSurcharge), lockedFlatBase(existingOrder), oldLockedSurcharge, oldTaxExempt)
         : computeOrderPricing({
             items: oldPricingItems,
             // NOT !!existingOrder.postTypeId: open_house orders persist
@@ -702,6 +710,7 @@ export async function PATCH(
             isExpedited: existingOrder.isExpedited,
             discount: discountForItems(oldPricingItems),
             fuelSurchargeOverride: Number(existingOrder.fuelSurcharge),
+            taxExempt: oldTaxExempt,
           })
       // Anchor semantics: after the first invoiced edit, the previous edit's
       // recomputed total (stored on the row) is the baseline — measured

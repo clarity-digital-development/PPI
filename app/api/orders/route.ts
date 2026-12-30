@@ -10,7 +10,7 @@ import { sendOrderConfirmationEmail, sendAdminOrderNotification } from '@/lib/em
 import { resolveServiceArea } from '@/lib/service-area'
 import { resolveAssignedAgent } from '@/lib/orders/assigned-agent'
 import { resolveActiveBillToBroker } from '@/lib/orders/effective-payer'
-import { computeFlatFeePricing, computeOrderPricing, computeDiscountableSubtotal, FLAT_FEE_BASE, postRentalApplies, UNTAXED_ITEM_TYPES } from '@/lib/orders/pricing'
+import { computeFlatFeePricing, computeOrderPricing, computeDiscountableSubtotal, FLAT_FEE_BASE, isTaxExemptPostType, postRentalApplies, UNTAXED_ITEM_TYPES } from '@/lib/orders/pricing'
 import { applyPickupFeePolicy } from '@/lib/orders/pickup-fee'
 import { isPickupFeeWaivedForPayer } from '@/lib/orders/pickup-fee-waiver'
 import { allowedInventoryOwnerIds, checkInventoryOwnership, describeInventoryFailures } from '@/lib/orders/inventory-ownership'
@@ -349,87 +349,90 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // First-pass pricing using the shared helper (6% fallback tax). Stripe
-    // Tax may override below if it returns > 0; if so we re-compute via the
-    // helper with `taxOverride` so all totals stay consistent.
+    // First-pass pricing using the shared helper (6% fallback tax, or $0 when
+    // the customer supplies their own post — Ryan, Slack 2026-12-23). Stripe
+    // Tax may override below for taxable orders if it returns > 0; if so we
+    // re-compute via the helper with `taxOverride` so all totals stay consistent.
+    const taxExempt = isTaxExemptPostType(orderData.post_type)
     const fallbackPricing = computeOrderPricing({
       items: orderData.items,
       hasPostType: !!orderData.post_type,
       isExpedited: orderData.is_expedited,
       discount,
       fuelSurchargeWaived,
+      taxExempt,
     })
 
-    // Try Stripe Tax for a more accurate rate. If it returns 0 (e.g., the
-    // service classification yielded non-taxable) or throws, the fallback's
-    // 6% is the business-policy floor.
+    // Try Stripe Tax for a more accurate rate. Skipped when the order is
+    // tax-exempt ("My Own Post"). For taxable orders, if Stripe returns 0
+    // or throws, the fallback's 6% is the business-policy floor.
     let taxOverride: number | undefined
-    let taxCalculationMethod = 'fallback'
-    try {
-      // Build line items for Stripe Tax calculation — EXCLUDE the untaxed
-      // service charges (OOA 'surcharge', 'pickup_fee') so Stripe doesn't tax
-      // them. KY non-taxable rule, the same set the helper's tax base uses.
-      const taxLineItems = orderData.items
-        .filter(item => !UNTAXED_ITEM_TYPES.has(item.item_type as string))
-        .map((item, index) => ({
-          amount: Math.round(item.total_price * 100), // Convert to cents
-          reference: `item_${index}_${item.item_type}`,
-          // Use general services tax code - Stripe will apply appropriate rate
-          tax_code: 'txcd_99999999',
-        }))
+    if (!taxExempt) {
+      try {
+        // Build line items for Stripe Tax calculation — EXCLUDE the untaxed
+        // service charges (OOA 'surcharge', 'pickup_fee') so Stripe doesn't tax
+        // them. KY non-taxable rule, the same set the helper's tax base uses.
+        const taxLineItems = orderData.items
+          .filter(item => !UNTAXED_ITEM_TYPES.has(item.item_type as string))
+          .map((item, index) => ({
+            amount: Math.round(item.total_price * 100), // Convert to cents
+            reference: `item_${index}_${item.item_type}`,
+            // Use general services tax code - Stripe will apply appropriate rate
+            tax_code: 'txcd_99999999',
+          }))
 
-      // Add expedite fee as a line item if applicable
-      if (fallbackPricing.expediteFee > 0) {
-        taxLineItems.push({
-          amount: Math.round(fallbackPricing.expediteFee * 100),
-          reference: 'expedite_fee',
-          tax_code: 'txcd_99999999',
+        // Add expedite fee as a line item if applicable
+        if (fallbackPricing.expediteFee > 0) {
+          taxLineItems.push({
+            amount: Math.round(fallbackPricing.expediteFee * 100),
+            reference: 'expedite_fee',
+            tax_code: 'txcd_99999999',
+          })
+        }
+
+        // Same for the no-post service-trip fee. The helper's tax base includes
+        // it, so leaving it out here meant Stripe priced a base $40 short and
+        // that result became the taxOverride — the same order was taxed $2.40
+        // less when Stripe answered than when the 6% fallback ran, and less
+        // than the identical order placed through the cart. Not in
+        // orderData.items (the helper derives it from hasPostType), so it has
+        // to be pushed explicitly, like the expedite fee above.
+        if (fallbackPricing.noPostSurcharge > 0) {
+          taxLineItems.push({
+            amount: Math.round(fallbackPricing.noPostSurcharge * 100),
+            reference: 'no_post_surcharge',
+            tax_code: 'txcd_99999999',
+          })
+        }
+
+        // Apply discount proportionally (reduce first item amount for simplicity)
+        if (discount > 0 && taxLineItems.length > 0) {
+          const discountCents = Math.round(discount * 100)
+          taxLineItems[0].amount = Math.max(0, taxLineItems[0].amount - discountCents)
+        }
+
+        const taxResult = await calculateTax(taxLineItems, {
+          line1: orderData.property_address,
+          city: orderData.property_city,
+          state: orderData.property_state || 'KY',
+          postal_code: orderData.property_zip,
+          country: 'US',
         })
+
+        const stripeTax = taxResult.taxAmountExclusive / 100 // Convert back from cents
+
+        // If Stripe Tax returns 0 (e.g., services classified as non-taxable), use fallback
+        // Pink Posts charges 6% on all orders as a business decision
+        if (stripeTax > 0) {
+          taxOverride = stripeTax
+          console.log('Stripe Tax calculated:', { tax: stripeTax, breakdown: taxResult.taxBreakdown })
+        } else {
+          console.log('Stripe Tax returned 0, using fallback:', { tax: fallbackPricing.tax })
+        }
+      } catch (taxError) {
+        // Fallback to manual calculation if Stripe Tax fails
+        console.warn('Stripe Tax calculation failed, using fallback rate:', taxError)
       }
-
-      // Same for the no-post service-trip fee. The helper's tax base includes
-      // it, so leaving it out here meant Stripe priced a base $40 short and
-      // that result became the taxOverride — the same order was taxed $2.40
-      // less when Stripe answered than when the 6% fallback ran, and less
-      // than the identical order placed through the cart. Not in
-      // orderData.items (the helper derives it from hasPostType), so it has
-      // to be pushed explicitly, like the expedite fee above.
-      if (fallbackPricing.noPostSurcharge > 0) {
-        taxLineItems.push({
-          amount: Math.round(fallbackPricing.noPostSurcharge * 100),
-          reference: 'no_post_surcharge',
-          tax_code: 'txcd_99999999',
-        })
-      }
-
-      // Apply discount proportionally (reduce first item amount for simplicity)
-      if (discount > 0 && taxLineItems.length > 0) {
-        const discountCents = Math.round(discount * 100)
-        taxLineItems[0].amount = Math.max(0, taxLineItems[0].amount - discountCents)
-      }
-
-      const taxResult = await calculateTax(taxLineItems, {
-        line1: orderData.property_address,
-        city: orderData.property_city,
-        state: orderData.property_state || 'KY',
-        postal_code: orderData.property_zip,
-        country: 'US',
-      })
-
-      const stripeTax = taxResult.taxAmountExclusive / 100 // Convert back from cents
-
-      // If Stripe Tax returns 0 (e.g., services classified as non-taxable), use fallback
-      // Pink Posts charges 6% on all orders as a business decision
-      if (stripeTax > 0) {
-        taxOverride = stripeTax
-        taxCalculationMethod = 'stripe_tax'
-        console.log('Stripe Tax calculated:', { tax: stripeTax, breakdown: taxResult.taxBreakdown })
-      } else {
-        console.log('Stripe Tax returned 0, using fallback:', { tax: fallbackPricing.tax })
-      }
-    } catch (taxError) {
-      // Fallback to manual calculation if Stripe Tax fails
-      console.warn('Stripe Tax calculation failed, using fallback rate:', taxError)
     }
 
     // Final pricing: re-run the helper with the Stripe Tax override if one
@@ -442,6 +445,7 @@ export async function POST(request: NextRequest) {
           discount,
           fuelSurchargeWaived,
           taxOverride,
+          taxExempt,
         })
       : fallbackPricing
 
@@ -458,7 +462,7 @@ export async function POST(request: NextRequest) {
     // the install half.
     const isFlatFee = !!payer.flatFeeBilling
     const flat = isFlatFee
-      ? computeFlatFeePricing(undefined, undefined, orderItemSurchargeCents / 100)
+      ? computeFlatFeePricing(undefined, undefined, orderItemSurchargeCents / 100, taxExempt)
       : null
     const finalSubtotal = flat ? flat.subtotal : pricing.subtotal
     const finalDiscount = flat ? 0 : discount

@@ -13,6 +13,7 @@ import {
   closedDayReason,
   isClosedDay,
 } from '@/lib/scheduling'
+import { isTaxExemptPostType } from '@/lib/orders/pricing'
 import {
   MapPin,
   Calendar,
@@ -533,9 +534,13 @@ export default function OrderDetailsPage() {
                     <span className="text-gray-900">${Number(order.expediteFee).toFixed(2)}</span>
                   </div>
                 )}
-                {Number(order.tax) > 0 && (
+                {(Number(order.tax) > 0 || isTaxExemptPostType(order.postType?.name)) && (
                   <div className="flex justify-between text-sm">
-                    <span className="text-gray-600">Sales Tax (6%)</span>
+                    <span className="text-gray-600">
+                      {Number(order.tax) === 0 && isTaxExemptPostType(order.postType?.name)
+                        ? 'Sales Tax (Exempt — own post)'
+                        : 'Sales Tax (6%)'}
+                    </span>
                     <span className="text-gray-900">${Number(order.tax).toFixed(2)}</span>
                   </div>
                 )}

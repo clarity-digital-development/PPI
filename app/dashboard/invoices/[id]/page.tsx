@@ -321,7 +321,10 @@ export default function InvoiceDetailPage() {
                           {/* The out-of-area fee is its own line, not folded into
                               the flat rate — rate + fee = the order subtotal.
                               Same derivation as lib/invoices/invoice-pdf.ts. */}
-                          <li>• Flat Installation Fee — {formatCurrency(o.flat_fee_base ?? o.subtotal)} (+ gas &amp; tax)</li>
+                          <li>
+                            • Flat Installation Fee — {formatCurrency(o.flat_fee_base ?? o.subtotal)}{' '}
+                            {o.tax === 0 ? '(+ gas)' : '(+ gas & tax)'}
+                          </li>
                           {o.subtotal - (o.flat_fee_base ?? o.subtotal) >= 0.01 && (
                             <li>• Out of Area Service Fee — {formatCurrency(o.subtotal - (o.flat_fee_base ?? o.subtotal))}</li>
                           )}

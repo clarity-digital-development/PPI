@@ -433,7 +433,7 @@ export default function AdminSettingsPage() {
               </div>
               <div className="flex items-center justify-between py-2 border-b border-gray-100">
                 <span className="text-gray-600">Sales Tax</span>
-                <span className="font-semibold text-gray-900">6%</span>
+                <span className="font-semibold text-gray-900">6% (exempt on My Own Post)</span>
               </div>
               <div className="flex items-center justify-between py-2">
                 <span className="text-gray-600">Service Area</span>

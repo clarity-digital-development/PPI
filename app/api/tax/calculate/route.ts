@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getCurrentUser } from '@/lib/auth-utils'
 import { calculateTax } from '@/lib/stripe/server'
+import { isTaxExemptPostType } from '@/lib/orders/pricing'
 
 const FALLBACK_TAX_RATE = 0.06 // Fallback Kentucky 6% sales tax
 
@@ -13,10 +14,22 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json()
-    const { items, expedite_fee, discount, address } = body
+    const { items, expedite_fee, discount, address, post_type } = body
 
     if (!items || !Array.isArray(items) || !address) {
       return NextResponse.json({ error: 'Invalid request body' }, { status: 400 })
+    }
+
+    // Customer-supplied post ("My Own Post") is a pure service, not a post
+    // rental — tax-exempt per Ryan (Slack 2026-12-23).
+    if (isTaxExemptPostType(post_type)) {
+      return NextResponse.json({
+        tax: 0,
+        tax_rate: 0,
+        tax_method: 'exempt',
+        jurisdiction: 'Tax exempt (own post)',
+        taxable_amount: 0,
+      })
     }
 
     // Calculate subtotal

@@ -25,6 +25,7 @@ import {
 import { Button, Badge, Card, CardContent, Modal } from '@/components/ui'
 import { DateInput } from '@/components/ui/DateInput'
 import { getNextAvailableDate, toDateStr, isClosedDay, closedDayReason } from '@/lib/scheduling'
+import { isTaxExemptPostType } from '@/lib/orders/pricing'
 import { dollarsToCents, planOOAWaive, repriceWithoutFee, waiveRepriceProblem } from '@/lib/orders/ooa-waive-rules'
 
 interface PostRentalChargeRow {
@@ -958,9 +959,13 @@ export default function AdminOrderDetailPage() {
                     <span className="text-gray-900">${Number(order.expediteFee).toFixed(2)}</span>
                   </div>
                 )}
-                {Number(order.tax) > 0 && (
+                {(Number(order.tax) > 0 || isTaxExemptPostType(order.postType?.name)) && (
                   <div className="flex justify-between text-sm">
-                    <span className="text-gray-600">Sales Tax (6%)</span>
+                    <span className="text-gray-600">
+                      {Number(order.tax) === 0 && isTaxExemptPostType(order.postType?.name)
+                        ? 'Sales Tax (Exempt — own post)'
+                        : 'Sales Tax (6%)'}
+                    </span>
                     <span className="text-gray-900">${Number(order.tax).toFixed(2)}</span>
                   </div>
                 )}

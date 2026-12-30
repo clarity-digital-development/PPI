@@ -3,7 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { compressImageDataUri } from '@/lib/images/compress'
 import { getCurrentUser, generateOrderNumber } from '@/lib/auth-utils'
 import { createPaymentIntent, createCustomer, getStripeErrorMessage, stripe } from '@/lib/stripe/server'
-import { computeOrderPricing, computeFlatFeePricing, FLAT_FEE_BASE, postRentalApplies } from '@/lib/orders/pricing'
+import { computeOrderPricing, computeFlatFeePricing, FLAT_FEE_BASE, isTaxExemptPostType, postRentalApplies } from '@/lib/orders/pricing'
 import { applyPickupFeePolicy } from '@/lib/orders/pickup-fee'
 import { isPickupFeeWaivedForPayer } from '@/lib/orders/pickup-fee-waiver'
 import { claimHoldsInTx, HoldConflictError, releaseHolds, describeHoldItems, type HoldClaim } from '@/lib/inventory-holds'
@@ -402,12 +402,14 @@ export async function POST(request: NextRequest) {
       // the persisted totals are all flat; real items still flow to fulfillment.
       // The out-of-area fee is charged ON TOP of the flat rate, not swallowed
       // by it (Ryan, 2026-09-27) — the same amount decided above.
+      const taxExempt = isTaxExemptPostType(o.post_type)
       const pricing = payer.flatFeeBilling
-        ? computeFlatFeePricing(undefined, undefined, surchargeItemCents / 100)
+        ? computeFlatFeePricing(undefined, undefined, surchargeItemCents / 100, taxExempt)
         : computeOrderPricing({
             items: o.items,
             hasPostType: !!o.post_type,
             isExpedited: !!o.is_expedited,
+            taxExempt,
           })
 
       // Build the claim list for this order from any hold_ids the cart sent.

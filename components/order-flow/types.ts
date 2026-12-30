@@ -191,6 +191,9 @@ export interface StepProps {
     /** Server's rule (keepsUnsplitServiceAreaFee): an invoice-account order
      *  placed before those split carries — and re-prices to — the WHOLE fee. */
     keepsUnsplitFee?: boolean
+    /** Server's rule (keepsLegacyOwnPostTax): a pre-2026-12-30 taxed "My Own Post"
+     *  order stays taxed on edit so note/date changes don't trigger phantom credits. */
+    keepsLegacyOwnPostTax?: boolean
   }
   // Per-broker override for the OWNED-lockbox install fee (sentri/supra,
   // mechanical-owned, at-property). Defaults to PRICING.lockbox_install ($5).

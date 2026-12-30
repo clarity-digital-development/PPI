@@ -76,6 +76,7 @@ export async function waiveOutOfAreaFeeTx(
       isExpedited: true,
       flatFeeApplied: true,
       flatFeeBase: true,
+      postType: { select: { name: true } },
       promoCode: { select: { isActive: true, discountType: true, discountValue: true } },
       orderItems: { select: { id: true, itemType: true, itemCategory: true, totalPrice: true } },
       serviceAreaSurchargeCents: true,
