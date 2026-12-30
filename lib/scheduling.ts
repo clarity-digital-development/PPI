@@ -64,6 +64,7 @@ export const CLOSED_DATES: string[] = [
   '2026-10-16', // closed — day before the wedding (Ryan, Slack 2026-09-02)
   '2026-12-24', // Christmas Eve (Ryan, Slack 2026-12-22)
   '2026-12-25', // Christmas Day (Ryan, Slack 2026-12-22)
+  '2027-01-01', // New Year's Day (Ryan, Slack 2026-12-29)
 ]
 
 /**
